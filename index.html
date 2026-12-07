@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>30주선 마스터</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#03050a;color:#f8fafc;font:13px/1.5 'Noto Sans KR',system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.app{height:100vh;height:100dvh;max-width:480px;margin:0 auto;background:#070b14;display:flex;flex-direction:column}
+header{display:flex;gap:6px;align-items:center;padding:10px 12px;border-bottom:1px solid #1e293b}
+header b{font-size:15px;flex:1}
+main{flex:1;overflow-y:auto;padding:10px 12px}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:6px;border-top:1px solid #1e293b}
+button,input,select{font:inherit;color:#f8fafc;background:#1e293b;border:1px solid #334155;border-radius:10px;padding:7px 10px}
+input,select{width:100%;background:#0f172a}
+button.on{background:linear-gradient(135deg,#059669,#06b6d4);border-color:#34d399;font-weight:800}
+.card{background:#0f172a;border:1px solid #1e293b;border-radius:14px;padding:10px;margin-bottom:8px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center}
+.chips{display:flex;gap:6px;overflow-x:auto;margin-bottom:8px;flex-shrink:0}
+.chips button{white-space:nowrap}
+.s{font-size:11px;color:#94a3b8}
+.big{font-size:20px;font-weight:900}
+.up{color:#fb7185}.down{color:#60a5fa}
+.badge{padding:2px 8px;border-radius:99px;font-size:11px;font-weight:800;white-space:nowrap}
+.st0{background:#334155}.st1{background:#4f46e5}.st2{background:#059669}.st3{background:#d97706}.st4{background:#e11d48}
+canvas{width:100%;display:block}
+#msg{padding:0 12px;font-size:12px;color:#fbbf24}
+dialog{width:92%;max-width:420px;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:16px}
+dialog::backdrop{background:#000b}
+label{display:block;font-size:11px;color:#94a3b8;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <b>30주선 마스터</b>
+    <button id="refresh">↻ 갱신</button>
+    <button id="add">+ 종목</button>
+    <button id="setting" aria-label="설정">⚙</button>
+  </header>
+  <div id="msg"></div>
+  <main id="main"></main>
+  <nav id="nav"></nav>
+</div>
+
+<dialog id="stockDlg">
+  <form id="stockForm">
+    <b id="dlgTitle"></b>
+    <label>종목명</label><input name="name" required>
+    <div class="grid2">
+      <div><label>종목코드 6자리</label><input name="code" required pattern="[0-9][0-9A-Za-z]{5}" maxlength="6"></div>
+      <div><label>시장</label><select name="market"><option value="KS">코스피(ETF 포함)</option><option value="KQ">코스닥</option></select></div>
+      <div><label>보유 수량</label><input name="qty" type="number" min="0" step="1"></div>
+      <div><label>평균 단가</label><input name="avg" type="number" min="0" step="any"></div>
+      <div><label>손절가 (비우면 자동)</label><input name="stop" type="number" min="0"></div>
+      <div><label>박스 하단 (비우면 자동)</label><input name="boxLow" type="number" min="0"></div>
+      <div><label>박스 상단 (비우면 자동)</label><input name="boxHigh" type="number" min="0"></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button type="button" id="del">삭제</button>
+      <span><button type="button" data-close>취소</button> <button class="on">저장</button></span>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="setDlg">
+  <form id="setForm">
+    <b>시세 연결 설정</b>
+    <label>Cloudflare Worker 주소</label>
+    <input name="proxy" type="url" placeholder="https://이름.계정.workers.dev">
+    <label>과열 이격 기준 (%)</label>
+    <input name="overheat" type="number" min="5" max="50">
+    <div class="row" style="margin-top:12px;justify-content:flex-end"><button type="button" data-close>취소</button><button class="on">저장</button></div>
+  </form>
+</dialog>
+
+<script>
+const KEY = 'weinstein_live_v4';
+const INDICES = [{id:'^KS11',name:'KOSPI'},{id:'^KQ11',name:'KOSDAQ'}];
+const DEFAULTS = [['KODEX 200','069500'],['1Q 200액티브','451060'],['TIGER 200','102110'],['삼성전자','005930'],['SK하이닉스','000660'],['현대차','005380']]
+  .map(([name,code]) => ({name,code,market:'KS',qty:0,avg:0,stop:0,boxLow:0,boxHigh:0}));
+
+let S = {proxy:'',overheat:18,list:DEFAULTS,cache:{},risk:300000,maxInvest:10000000};
+try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+if (!S.proxy) S.proxy = 'https://weinstein-proxy.pol2skim.workers.dev/';
+let tab = 0, selected = '^KS11', editing = null, calc = null, loading = false, errors = {};
+
+const $ = q => document.querySelector(q);
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+const esc = v => String(v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const num = (v, d = 0) => Number(v).toLocaleString('ko-KR', {maximumFractionDigits:d});
+const sym = s => s.code + '.' + s.market;
+const pct = v => `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
+const kstDay = t => new Date((t + 32400) * 1000).toISOString().slice(0, 10);
+
+/* ---------- 데이터 ---------- */
+function parse(json) {
+  const r = json.chart.result[0], q = r.indicators.quote[0];
+  const days = [];
+  (r.timestamp || []).forEach((t, i) => {
+    if (q.close[i] == null) return;
+    const d = {date:kstDay(t), close:q.close[i], high:q.high[i] ?? q.close[i], low:q.low[i] ?? q.close[i], vol:q.volume[i] || 0};
+    if (days.length && days[days.length - 1].date === d.date) days[days.length - 1] = d; else days.push(d);
+  });
+  const live = json.live;
+  if (live) {
+    const last = days[days.length - 1];
+    if (last.date === live.date) last.close = live.price;
+    else if (last.date < live.date) days.push({date:live.date, close:live.price, high:live.price, low:live.price, vol:0});
+  }
+  const price = live ? live.price : r.meta.regularMarketPrice ?? days[days.length - 1].close;
+  const date = live ? live.date : r.meta.regularMarketTime ? kstDay(r.meta.regularMarketTime) : days[days.length - 1].date;
+  const prev = [...days].reverse().find(d => d.date < date);
+  const weeks = [];
+  days.forEach(d => {
+    const x = new Date(d.date + 'T00:00:00Z');
+    x.setUTCDate(x.getUTCDate() - (x.getUTCDay() + 6) % 7);
+    const k = x.toISOString().slice(0, 10);
+    let w = weeks[weeks.length - 1];
+    if (!w || w.k !== k) weeks.push(w = {k, close:d.close, high:d.high, low:d.low, vol:0});
+    w.close = d.close; w.high = Math.max(w.high, d.high); w.low = Math.min(w.low, d.low); w.vol += d.vol;
+  });
+  weeks[weeks.length - 1].close = price;
+  return {price, prev:live ? price / (1 + live.ratio / 100) : prev ? prev.close : price, date, weeks,
+    source:live ? `네이버 ${live.time} 체결` : '⚠ 야후 지연 시세'};
+}
+
+async function load(symbol) {
+  const url = new URL(S.proxy);
+  url.searchParams.set('symbol', symbol);
+  const res = await fetch(url, {signal:AbortSignal.timeout(10000)});
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  S.cache[symbol] = {...parse(await res.json()), at:Date.now()};
+}
+
+async function refresh() {
+  if (loading) return;
+  if (!S.proxy) { $('#msg').textContent = '⚙ 설정에서 Worker 주소를 넣어야 시세가 표시됩니다.'; return render(); }
+  loading = true;
+  $('#msg').textContent = '시세 불러오는 중…';
+  const symbols = [...INDICES.map(i => i.id), ...S.list.map(sym)];
+  errors = {};
+  await Promise.all(symbols.map(x => load(x).catch(e => { errors[x] = e.message; })));
+  loading = false;
+  const failed = Object.keys(errors).length;
+  $('#msg').textContent = failed ? `${failed}개 조회 실패 (이전 저장값 표시, 신호 판단 주의)` : '';
+  save(); render();
+}
+
+/* ---------- 분석 ---------- */
+function analyze(symbol, s = {}) {
+  const d = S.cache[symbol];
+  if (!d) return null;
+  const w = d.weeks, n = w.length;
+  const change = (d.price / d.prev - 1) * 100;
+  if (n < 34) return {d, change, stage:0, short:true};
+  const ma = w.map((_, i) => i < 29 ? null : w.slice(i - 29, i + 1).reduce((a, x) => a + x.close, 0) / 30);
+  const ma30 = ma[n - 1];
+  const slopePct = (ma30 / ma[n - 5] - 1) * 100;
+  const slope = slopePct > 1 ? 'up' : slopePct < -1 ? 'down' : 'flat';
+  const box = w.slice(-11, -1);
+  const boxHigh = s.boxHigh || Math.max(...box.map(x => x.high));
+  const boxLow = s.boxLow || Math.min(...box.map(x => x.low));
+  const stop = s.stop || Math.round(ma30 * 0.97);
+  const avgVol = box.reduce((a, x) => a + x.vol, 0) / box.length;
+  const vol = avgVol ? w[n - 1].vol / avgVol : 0;
+  const disp = (d.price / ma30 - 1) * 100;
+  const above = d.price >= ma30;
+  let stage;
+  if (slope === 'up') stage = above ? 2 : 3;
+  else if (slope === 'down') stage = above ? 1 : 4;
+  else {
+    // 횡보: 직전 30주선이 올랐으면 천장(3), 내렸으면 바닥(1)
+    const from = ma[Math.max(29, n - 31)];
+    stage = ma[n - 5] > from ? 3 : 1;
+  }
+  const checks = [d.price > boxHigh, above && slope === 'up', vol >= 2];
+  return {d, change, ma, ma30, slope, boxHigh, boxLow, stop, vol, disp, stage, checks,
+    hot:disp >= S.overheat, stopHit:d.price <= stop, breakdown:!above && d.price < boxLow};
+}
+
+const NAMES = ['데이터 부족','1단계 바닥','2단계 상승','3단계 천장','4단계 하락'];
+const badge = a => a ? `<span class="badge st${a.stage}">${NAMES[a.stage]}${a.hot ? ' · 과열' : ''}</span>` : '<span class="badge st0">시세 없음</span>';
+
+function draw(canvas, a, lines) {
+  const W = canvas.clientWidth, H = Number(canvas.dataset.h), dpr = devicePixelRatio || 1;
+  canvas.width = W * dpr; canvas.height = H * dpr; canvas.style.height = H + 'px';
+  const c = canvas.getContext('2d'); c.scale(dpr, dpr);
+  const price = a.d.weeks.slice(-52).map(x => x.close);
+  const ma = (a.ma || []).slice(-52);
+  const extra = lines && !a.short ? [[a.boxHigh,'#22d3ee'],[a.stop,'#f43f5e']] : [];
+  const all = [...price, ...ma.filter(Boolean), ...extra.map(x => x[0])];
+  const lo = Math.min(...all), hi = Math.max(...all), right = lines ? 55 : 2;
+  const x = i => 2 + i / Math.max(1, price.length - 1) * (W - right - 4);
+  const y = v => 8 + (1 - (v - lo) / (hi - lo || 1)) * (H - 30);
+  // 월 단위 세로 실선과 월 표시
+  const weeks = a.d.weeks.slice(-52);
+  c.font = '10px sans-serif'; c.textAlign = 'center'; c.strokeStyle = '#2b3a55'; c.lineWidth = 1;
+  let lastLabel = -99;
+  weeks.forEach((w, i) => {
+    if (!i || w.k.slice(0, 7) === weeks[i - 1].k.slice(0, 7)) return;
+    const px = x(i), month = Number(w.k.slice(5, 7));
+    c.beginPath(); c.moveTo(px, 4); c.lineTo(px, H - 18); c.stroke();
+    if (px - lastLabel >= 18 && px > 7) {
+      c.fillStyle = month === 1 ? '#f8fafc' : '#94a3b8';
+      c.fillText(month === 1 ? w.k.slice(2, 4) + '년' : String(month), px, H - 5);
+      lastLabel = px;
+    }
+  });
+  c.textAlign = 'left';
+  const path = (arr, color) => {
+    c.strokeStyle = color; c.lineWidth = 2; c.beginPath();
+    let started = false;
+    arr.forEach((v, i) => { if (v == null) return; started ? c.lineTo(x(i), y(v)) : c.moveTo(x(i), y(v)); started = true; });
+    c.stroke();
+  };
+  extra.forEach(([v, color]) => {
+    c.setLineDash([4, 3]); path(price.map(() => v), color); c.setLineDash([]);
+    c.fillStyle = color; c.font = '10px sans-serif'; c.fillText(num(v), W - right, y(v) + 3);
+  });
+  path(ma, '#818cf8'); path(price, '#34d399');
+}
+
+/* ---------- 화면 ---------- */
+function viewMain() {
+  const items = [...INDICES.map(i => ({id:i.id, name:i.name, index:true})), ...S.list.map(s => ({id:sym(s), name:s.name, s}))];
+  const cur = items.find(i => i.id === selected) || items[0];
+  const a = analyze(cur.id, cur.s);
+  const unit = cur.index ? '' : '원', dec = cur.index ? 2 : 0;
+  let html = '<div class="grid2">' + INDICES.map(i => {
+    const x = analyze(i.id);
+    return `<div class="card" data-pick="${i.id}"><div class="row"><b>${i.name}</b>${x ? pct(x.change) : ''}</div>
+      <div class="big">${x ? num(x.d.price, 2) : '-'}</div>${badge(x)}<canvas data-h="76" data-mini="${i.id}"></canvas></div>`;
+  }).join('') + '</div>';
+  html += '<div class="chips">' + items.map(i => `<button data-pick="${i.id}" class="${i.id === cur.id ? 'on' : ''}">${esc(i.name)}</button>`).join('') + '</div>';
+  if (!a) return html + `<div class="card">${esc(cur.name)} 시세가 아직 없습니다. ${errors[cur.id] ? esc(errors[cur.id]) : ''}</div>`;
+  html += `<div class="card"><div class="row"><b>${esc(cur.name)}</b>${badge(a)}</div>
+    <div class="row"><span><span class="big">${num(a.d.price, dec)}${unit}</span> ${pct(a.change)}</span>
+    ${cur.s ? `<button data-edit="${S.list.indexOf(cur.s)}">수정</button>` : ''}</div>
+    <div class="s">${a.d.source || ''}</div>
+    <div class="s">기준일 ${a.d.date} · 조회 ${new Date(a.d.at).toLocaleString('ko-KR')}${errors[cur.id] ? ' · 갱신 실패' : ''}</div>
+    <canvas data-h="210" id="chart"></canvas>
+    <div class="s">주봉 52주 · 세로선은 월 구분 · 초록 주가 / 보라 30주선 / 하늘 박스상단 / 빨강 손절</div></div>`;
+  if (a.short) return html + '<div class="card">상장 후 34주 미만이라 단계를 판정하지 않습니다.</div>';
+  const mk = analyze(cur.s && cur.s.market === 'KQ' ? '^KQ11' : '^KS11');
+  html += `<div class="card"><div class="grid3">
+    <div><div class="s">30주선</div><b>${num(a.ma30, dec)}</b><div class="s">${{up:'↗ 상승',flat:'→ 횡보',down:'↘ 하락'}[a.slope]}</div></div>
+    <div><div class="s">이격도</div><b>${a.disp.toFixed(1)}%</b></div>
+    <div><div class="s">주간 거래량</div><b>${a.vol.toFixed(2)}배</b><div class="s">직전 10주 대비</div></div></div></div>`;
+  if (cur.s) html += `<div class="card"><b>돌파 3요소 ${a.checks.filter(Boolean).length}/3</b>
+    <div class="grid3">${['박스 돌파','30주선↑','거래량 2배'].map((t, i) => `<div>${a.checks[i] ? '✅' : '▫️'} ${t}</div>`).join('')}</div>
+    ${mk && mk.stage >= 3 ? '<div class="s">⚠ 소속 시장 지수가 3·4단계입니다. 신규 진입에 주의하세요.</div>' : ''}</div>`;
+  return html;
+}
+
+function viewList() {
+  return S.list.map((s, i) => {
+    const a = analyze(sym(s), s);
+    return `<div class="card row" data-open="${sym(s)}"><div><b>${esc(s.name)}</b> <span class="s">${s.code}</span>
+      <div>${a ? num(a.d.price) + '원 ' + pct(a.change) : '-'}</div></div>
+      <div>${badge(a)} <button data-edit="${i}">수정</button> <button data-remove="${i}">삭제</button></div></div>`;
+  }).join('') || '<div class="card">등록 종목이 없습니다.</div>';
+}
+
+function viewCalc() {
+  if (!S.list.length) return '<div class="card">종목을 먼저 등록하세요.</div>';
+  if (!calc || !S.list.some(s => sym(s) === calc.id)) pickCalc(sym(S.list[0]));
+  const f = (k, label, v) => `<label>${label}</label><input type="number" min="0" data-calc="${k}" value="${v || ''}">`;
+  return `<div class="card"><select id="calcStock">${S.list.map(s => `<option value="${sym(s)}" ${sym(s) === calc.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
+    ${f('risk','1회 허용 손실액 (원)',S.risk)}${f('maxInvest','종목당 최대 투자금 (원)',S.maxInvest)}
+    ${f('entry','진입가 (원)',calc.entry)}${f('stop','손절가 (원)',calc.stop)}</div>
+    <div class="card" id="calcOut"></div>`;
+}
+function pickCalc(id) {
+  const s = S.list.find(x => sym(x) === id), a = analyze(id, s);
+  calc = {id, entry:a ? Math.round(a.d.price) : 0, stop:a && !a.short ? a.stop : s.stop};
+}
+function calcResult() {
+  const {entry, stop} = calc;
+  if (!(entry > stop && stop > 0 && S.risk > 0)) return null;
+  const qty = Math.max(0, Math.floor(Math.min(S.risk / (entry - stop), S.maxInvest / entry)));
+  return {qty, invest:qty * entry, loss:qty * (entry - stop), pct:(entry - stop) / entry * 100};
+}
+function showCalc() {
+  const el = $('#calcOut'); if (!el) return;
+  const r = calcResult();
+  el.innerHTML = r ? `<div class="s">손절 거리 ${r.pct.toFixed(2)}%</div><div class="big">${num(r.qty)}주 · ${num(r.invest)}원</div>
+    <div>손절 시 예상 손실 ${num(r.loss)}원 <span class="s">(수수료·세금·갭 제외)</span></div>
+    <button id="apply" class="on" style="width:100%;margin-top:8px">매수 체결분으로 보유에 반영</button>`
+    : '진입가가 손절가보다 높아야 합니다.';
+}
+
+function viewHold() {
+  let total = 0;
+  const cards = S.list.map((s, i) => {
+    if (!(s.qty > 0)) return '';
+    const a = analyze(sym(s), s);
+    if (!a) return `<div class="card">${esc(s.name)}: 시세 없음</div>`;
+    const value = a.d.price * s.qty; total += value;
+    const pnl = s.avg ? (a.d.price / s.avg - 1) * 100 : null;
+    let act = '보유 유지', cls = 2;
+    if (a.short) { act = '판정 불가'; cls = 0; if (s.stop && a.d.price <= s.stop) { act = '손절가 이탈'; cls = 4; } }
+    else if (a.stopHit || a.breakdown || a.stage === 4) { act = a.stopHit ? '손절가 이탈 · 전량 매도 검토' : '추세 이탈 · 전량 매도 검토'; cls = 4; }
+    else if (a.hot || a.stage === 3) { act = `${a.hot ? '과열' : '천장 경계'} · 1/3(${Math.max(1, Math.floor(s.qty / 3))}주) 익절 검토`; cls = 3; }
+    return `<div class="card"><div class="row"><b>${esc(s.name)}</b><button data-edit="${i}">매매 반영</button></div>
+      <div>${num(s.qty)}주 · 평단 ${s.avg ? num(s.avg) : '미입력'} · 평가 ${num(value)}원 ${pnl == null ? '' : pct(pnl)}</div>
+      <div class="badge st${cls}">${act}</div></div>`;
+  }).join('');
+  return `<div class="card"><div class="s">총 평가액</div><div class="big">${num(total)}원</div></div>` + (cards || '<div class="card">보유 종목이 없습니다.</div>');
+}
+
+function render() {
+  $('#nav').innerHTML = ['실시간 판독','종목 스캔','비중 계산','이탈·익절'].map((t, i) => `<button data-tab="${i}" class="${i === tab ? 'on' : ''}">${t}</button>`).join('');
+  $('#main').innerHTML = [viewMain, viewList, viewCalc, viewHold][tab]();
+  if (tab === 2) showCalc();
+  if (tab !== 0) return;
+  document.querySelectorAll('[data-mini]').forEach(c => { const a = analyze(c.dataset.mini); if (a) draw(c, a, false); });
+  const chart = $('#chart');
+  if (chart) {
+    const s = S.list.find(x => sym(x) === selected);
+    draw(chart, analyze(s ? selected : (selected.startsWith('^') ? selected : '^KS11'), s), !!s);
+  }
+}
+
+/* ---------- 이벤트 ---------- */
+function removeStock(i) {
+  const s = S.list[i];
+  const held = s.qty > 0 ? `\n보유 ${num(s.qty)}주 기록도 함께 지워집니다.` : '';
+  if (!confirm(s.name + ' 종목을 삭제할까요?' + held)) return false;
+  S.list.splice(i, 1);
+  if (selected === sym(s)) selected = '^KS11';
+  calc = null; save(); render();
+  return true;
+}
+
+function openStock(i) {
+  editing = i;
+  const f = $('#stockForm'); f.reset();
+  const s = i == null ? {market:'KS'} : S.list[i];
+  ['name','code','market','qty','avg','stop','boxLow','boxHigh'].forEach(k => f.elements[k].value = s[k] || '');
+  $('#dlgTitle').textContent = i == null ? '종목 추가' : '종목 수정';
+  $('#del').hidden = i == null;
+  $('#stockDlg').showModal();
+}
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('button,[data-pick],[data-open]');
+  if (!t) return;
+  const d = t.dataset;
+  if ('close' in d) t.closest('dialog').close();
+  else if (d.tab) { tab = +d.tab; render(); }
+  else if (d.remove) removeStock(+d.remove);
+  else if (d.edit) openStock(+d.edit);
+  else if (d.pick) { selected = d.pick; render(); }
+  else if (d.open) { selected = d.open; tab = 0; render(); }
+  else if (t.id === 'add') openStock(null);
+  else if (t.id === 'refresh') refresh();
+  else if (t.id === 'setting') {
+    const f = $('#setForm'); f.elements.proxy.value = S.proxy; f.elements.overheat.value = S.overheat;
+    $('#setDlg').showModal();
+  } else if (t.id === 'del') {
+    if (removeStock(editing)) $('#stockDlg').close();
+  } else if (t.id === 'apply') {
+    const r = calcResult(), s = S.list.find(x => sym(x) === calc.id);
+    if (!r || !r.qty) return;
+    if (s.qty > 0 && !s.avg) return alert('기존 보유분의 평균 단가를 먼저 입력하세요.');
+    if (!confirm(`${s.name} ${r.qty}주 @ ${num(calc.entry)}원을 반영할까요?`)) return;
+    s.avg = (s.qty * s.avg + r.qty * calc.entry) / (s.qty + r.qty);
+    s.qty += r.qty; s.stop = calc.stop; save(); tab = 3; render();
+  }
+});
+document.addEventListener('input', e => {
+  const k = e.target.dataset.calc;
+  if (!k) return;
+  const v = Number(e.target.value);
+  if (k === 'risk' || k === 'maxInvest') { S[k] = v; save(); } else calc[k] = v;
+  showCalc();
+});
+document.addEventListener('change', e => {
+  if (e.target.id === 'calcStock') { pickCalc(e.target.value); render(); }
+});
+$('#stockForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const f = e.target.elements;
+  const s = {name:f.name.value.trim(), code:f.code.value.toUpperCase(), market:f.market.value};
+  ['qty','avg','stop','boxLow','boxHigh'].forEach(k => s[k] = Number(f[k].value) || 0);
+  if (!s.qty) s.avg = 0;
+  if (S.list.some((x, i) => i !== editing && x.code === s.code)) return alert('이미 등록된 코드입니다.');
+  if (editing == null) S.list.push(s); else S.list[editing] = s;
+  selected = sym(s); calc = null; save(); $('#stockDlg').close(); render(); refresh();
+});
+$('#setForm').addEventListener('submit', e => {
+  e.preventDefault();
+  S.proxy = e.target.elements.proxy.value.trim();
+  S.overheat = Number(e.target.elements.overheat.value) || 18;
+  save(); $('#setDlg').close(); refresh();
+});
+addEventListener('resize', () => { if (tab === 0) render(); });
+
+// 평일 09:00~15:40(KST)에만 1분마다 자동 갱신
+setInterval(() => {
+  const k = new Date(Date.now() + 32400000), m = k.getUTCHours() * 60 + k.getUTCMinutes();
+  if (!document.hidden && k.getUTCDay() % 6 && m >= 540 && m <= 940 && S.proxy) refresh();
+}, 60000);
+
+render(); refresh();
+</script>
+</body>
+</html>
