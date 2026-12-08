@@ -327,18 +327,23 @@ function volTrend(days) {
 function volCard() {
   const t = S.cache['^KS11']?.vt;
   if (!t) return '';
-  const line = (key, color) => {
-    const a = t.rows.map(r => r[key] / t.rows[0][key] * 100);
-    const all = t.rows.flatMap(r => [r.k / t.rows[0].k * 100, r.v / t.rows[0].v * 100]);
-    const lo = Math.min(...all), hi = Math.max(...all);
-    return `<polyline fill="none" stroke="${color}" stroke-width="2" points="${a.map((x, i) => `${i / (a.length - 1) * 300},${104 - (x - lo) / (hi - lo || 1) * 100}`).join(' ')}"/>`;
-  };
+  const all = t.rows.flatMap(r => [r.k / t.rows[0].k * 100, r.v / t.rows[0].v * 100]);
+  const lo = Math.min(100, ...all), hi = Math.max(100, ...all);
+  const y = v => 112 - (v - lo) / (hi - lo || 1) * 102;
+  const line = (key, color) => `<polyline fill="none" stroke="${color}" stroke-width="2" points="${t.rows.map((r, i) => `${i / (t.rows.length - 1) * 268},${y(r[key] / t.rows[0][key] * 100)}`).join(' ')}"/>`;
+  const step = hi - lo > 40 ? 20 : hi - lo > 16 ? 10 : 5;
+  let grid = '';
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) if (v !== 100 && Math.abs(y(v) - y(100)) > 9)
+    grid += `<line x1="0" x2="268" y1="${y(v)}" y2="${y(v)}" stroke="#334155" stroke-dasharray="2 3"/><text x="272" y="${y(v) + 3}" fill="#94a3b8" font-size="9">${v}</text>`;
+  grid += `<line x1="0" x2="268" y1="${y(100)}" y2="${y(100)}" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="5 3"/><text x="272" y="${y(100) + 3}" fill="#fbbf24" font-size="9" font-weight="700">100</text>`;
+  const day = i => t.rows[i].date.slice(5).replace('-', '/');
+  grid += [[0,'start',0],[12,'middle',129],[t.rows.length - 1,'end',268]].map(([i, anchor, x]) => `<text x="${x}" y="125" text-anchor="${anchor}" fill="#94a3b8" font-size="9">${day(i)}</text>`).join('');
   const sign = x => (x >= 0 ? '+' : '') + x.toFixed(1) + '%';
   const info = [['해당 없음','뚜렷한 모양이 아닙니다'],['① 긍정적 흐름','코스피 상승, 변동성 하락'],['② 불안한 상승','함께 상승, 출렁임 주의'],['③ 급락 후 진정','반등 관찰 (바로 매수 신호는 아님)']][t.type];
   return `<div class="card"><div class="row"><b>코스피 vs 변동성</b><span class="s">최근 25거래일</span></div>
     <div><span class="badge st${[0,2,3,1][t.type]}">${info[0]}</span> <span class="s">${info[1]}</span></div>
-    <svg viewBox="0 0 300 108" style="width:100%;display:block;margin:6px 0">${line('k','#818cf8')}${line('v','#34d399')}</svg>
-    <div class="s"><span style="color:#818cf8">■ 코스피 ${sign(t.dk)}</span> · <span style="color:#34d399">■ 20일 변동성 ${sign(t.dv)}</span><br>시작점을 100으로 맞춤 · VKOSPI가 아닌 실제 변동성이라 반응이 느립니다</div></div>`;
+    <svg viewBox="0 0 300 128" style="width:100%;display:block;margin:6px 0">${grid}${line('k','#818cf8')}${line('v','#34d399')}</svg>
+    <div class="s"><span style="color:#818cf8">■ 코스피 ${sign(t.dk)}</span> · <span style="color:#34d399">■ 20일 변동성 ${sign(t.dv)}</span><br><span style="color:#fbbf24">노란 기준선 100 = 25거래일 전</span> · 위면 그때보다 증가, 아래면 감소<br> VKOSPI가 아닌 실제 변동성이라 반응이 느립니다</div></div>`;
 }
 let news = null, newsError = '';
 async function loadNews() {
