@@ -27,6 +27,17 @@ button.on{background:linear-gradient(135deg,#059669,#06b6d4);border-color:#34d39
 .badge{padding:2px 8px;border-radius:99px;font-size:11px;font-weight:800;white-space:nowrap}
 .st0{background:#334155}.st1{background:#4f46e5}.st2{background:#059669}.st3{background:#d97706}.st4{background:#e11d48}
 canvas{width:100%;display:block}
+.fg{position:relative;height:18px;margin:8px 0 2px;border-radius:9px;background:linear-gradient(90deg,#3b82f6,#2dd4bf 25%,#a3e635 50%,#fbbf24 75%,#f43f5e)}
+.fg i{position:absolute;top:-3px;bottom:-3px;border-left:2px dashed #f8fafccc}
+.fg b{position:absolute;top:-5px;bottom:-5px;width:8px;margin-left:-4px;border-radius:4px;background:#fff;border:2px solid #020617}
+.fgn{position:relative;height:16px;font-size:10px;color:#94a3b8}
+.fgn span{position:absolute}
+#ticker{overflow:hidden;white-space:nowrap;border-bottom:1px solid #1e293b;padding:6px 0;flex-shrink:0}
+#ticker>div{display:inline-block}
+#ticker a{color:#e2e8f0;text-decoration:none;margin-right:36px}
+#ticker:active>div,#ticker:focus-within>div{animation-play-state:paused!important}
+@keyframes tick{from{transform:translateX(100vw)}to{transform:translateX(-100%)}}
+@media(min-width:480px){@keyframes tick{from{transform:translateX(480px)}to{transform:translateX(-100%)}}}
 #msg{padding:0 12px;font-size:12px;color:#fbbf24}
 dialog{width:92%;max-width:420px;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:16px}
 dialog::backdrop{background:#000b}
@@ -41,6 +52,7 @@ label{display:block;font-size:11px;color:#94a3b8;margin-top:8px}
     <button id="add">+ 종목</button>
     <button id="setting" aria-label="설정">⚙</button>
   </header>
+  <div id="ticker"></div>
   <div id="msg"></div>
   <main id="main"></main>
   <iframe id="f126" title="1:2:6 시그널" hidden style="flex:1;width:100%;border:0;min-height:0"></iframe>
@@ -75,6 +87,8 @@ label{display:block;font-size:11px;color:#94a3b8;margin-top:8px}
     <input name="proxy" type="url" placeholder="https://이름.계정.workers.dev">
     <label>수급·선물 Worker 주소</label>
     <input name="flowProxy" type="url" placeholder="https://flow-proxy.계정.workers.dev">
+    <label>속보 Worker 주소</label>
+    <input name="newsProxy" type="url" placeholder="https://news-proxy.계정.workers.dev">
     <label>과열 이격 기준 (%)</label>
     <input name="overheat" type="number" min="5" max="50">
     <div class="row" style="margin-top:12px;justify-content:flex-end"><button type="button" data-close>취소</button><button class="on">저장</button></div>
@@ -128,7 +142,7 @@ function parse(json) {
     w.close = d.close; w.high = Math.max(w.high, d.high); w.low = Math.min(w.low, d.low); w.vol += d.vol;
   });
   weeks[weeks.length - 1].close = price;
-  return {price, prev:live ? price / (1 + live.ratio / 100) : prev ? prev.close : price, date, weeks,
+  return {price, vt:volTrend(days.map((d, i) => i === days.length - 1 ? {...d, close:price} : d)), fg:fearGreed(days.map((d, i) => i === days.length - 1 ? {...d, close:price} : d)), prev:live ? price / (1 + live.ratio / 100) : prev ? prev.close : price, date, weeks,
     source:live ? `네이버 ${live.time} 체결` : '⚠ 야후 지연 시세'};
 }
 
@@ -143,6 +157,7 @@ async function load(symbol) {
 async function refresh() {
   if (loading) return;
   refreshExtra();
+  loadNews();
   if (!S.proxy) { $('#msg').textContent = '⚙ 설정에서 Worker 주소를 넣어야 시세가 표시됩니다.'; return render(); }
   loading = true;
   $('#msg').textContent = '시세 불러오는 중…';
@@ -250,6 +265,111 @@ function history(symbol, d) {
   return {weeks, ma, stages};
 }
 
+/* ---------- 공포·탐욕 (간이) ---------- */
+// 코스피 일봉 4가지를 같은 비중으로 평균. 검증 전 참고용
+function fearGreed(days) {
+  const c = days.map(d => d.close);
+  if (c.length < 140) return null;
+  const clip = v => Math.max(0, Math.min(100, v));
+  const avg = a => a.reduce((t, v) => t + v, 0) / a.length;
+  const ret = c.map((v, i) => i ? v / c[i - 1] - 1 : 0);
+  const vol = c.map((_, i) => i < 20 ? null : Math.sqrt(avg(ret.slice(i - 19, i + 1).map(r => r * r))));
+  const at = i => {
+    const year = c.slice(Math.max(0, i - 251), i + 1), lo = Math.min(...year), hi = Math.max(...year);
+    let up = 0, down = 0;
+    for (let k = i - 13; k <= i; k++) { const d = c[k] - c[k - 1]; if (d > 0) up += d; else down -= d; }
+    const vols = vol.slice(Math.max(20, i - 251), i + 1);
+    const parts = [
+      clip(50 + (c[i] / avg(c.slice(i - 124, i + 1)) - 1) * 250),
+      up + down ? up / (up + down) * 100 : 50,
+      hi > lo ? (c[i] - lo) / (hi - lo) * 100 : 50,
+      100 - vols.filter(v => v < vol[i]).length / Math.max(1, vols.length - 1) * 100
+    ].map(clip);
+    return {score:Math.round(avg(parts)), parts:parts.map(Math.round)};
+  };
+  const hist = [];
+  for (let i = Math.max(124, c.length - 21); i < c.length; i++) hist.push(at(i));
+  const now = hist[hist.length - 1], scores = hist.map(h => h.score);
+  return {score:now.score, parts:now.parts, prev:scores[scores.length - 2], old:scores[0], span:scores.length - 1,
+    warn:now.score < 75 && scores.slice(-11, -1).some(v => v >= 75)};
+}
+function fgCard() {
+  const d = S.cache['^KS11'], g = d && d.fg;
+  const level = v => v < 25 ? ['극단적 공포','#60a5fa'] : v < 45 ? ['공포','#2dd4bf'] : v <= 55 ? ['중립','#a3e635'] : v <= 75 ? ['탐욕','#fbbf24'] : ['극단적 탐욕','#fb7185'];
+  const [name, color] = g ? level(g.score) : ['자료 대기', '#94a3b8'];
+  const diff = g ? g.score - g.prev : 0;
+  return `<div class="card"><div class="row"><b>공포·탐욕 지수</b><span class="s">코스피 · 간이</span></div>
+    <div class="row"><span style="color:${color}"><span style="font-size:36px;font-weight:900">${g ? g.score : '-'}</span> <b>${name}</b></span>
+    <span class="s">${g ? `전일 ${diff > 0 ? '▲' : diff < 0 ? '▼' : ''}${Math.abs(diff)} · ${g.span}일 전 ${g.old}` : ''}</span></div>
+    <div class="fg">${[25,45,55,75].map(v => `<i style="left:${v}%"></i>`).join('')}${g ? `<b style="left:${g.score}%"></b>` : ''}</div>
+    <div class="fgn">${[0,25,45,55,75,100].map(v => `<span style="left:${v}%;transform:translateX(-${v}%)">${v}</span>`).join('')}</div>
+    <div class="row s"><span>극단 공포</span><span>공포</span><span>중립</span><span>탐욕</span><span>극단 탐욕</span></div>
+    ${g && g.warn ? '<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#7f1d1d">⚠ 하락 주의 · 최근 10거래일 안에 75 이상이었다가 내려왔습니다</div>' : ''}
+    ${g ? `<div class="s" style="margin-top:6px">이동평균 ${g.parts[0]} · RSI ${g.parts[1]} · 52주 위치 ${g.parts[2]} · 안정도 ${g.parts[3]}<br>기준일 ${d.date}${errors['^KS11'] ? ' · ⚠ 갱신 실패 (이전 값)' : ''} · 자체 계산, 검증 전 참고용</div>` : ''}</div>`;
+}
+
+/* ---------- 코스피 vs 변동성 · 속보 ---------- */
+function volTrend(days) {
+  if (days.length < 46) return null;
+  const rows = days.slice(-26).map((d, j) => {
+    const i = days.length - 26 + j;
+    let t = 0;
+    for (let k = i - 19; k <= i; k++) t += (days[k].close / days[k - 1].close - 1) ** 2;
+    return {date:d.date, k:d.close, v:Math.sqrt(t / 20 * 252) * 100};
+  });
+  const k = rows.map(r => r.k), v = rows.map(r => r.v), n = rows.length - 1;
+  const dk = (k[n] / k[0] - 1) * 100, dv = (v[n] / v[0] - 1) * 100;
+  const peak = Math.max(...v), pi = v.indexOf(peak), low = Math.min(...k), li = k.indexOf(low);
+  const type = pi > 0 && pi < n && peak >= v[0] * 1.15 && v[n] <= peak * 0.9 && low <= k[0] * 0.95 && li < n && k[n] >= low * 1.02 ? 3
+    : dk > 2 && dv < -5 ? 1 : dk > 2 && dv > 5 ? 2 : 0;
+  return {rows, dk, dv, type};
+}
+function volCard() {
+  const t = S.cache['^KS11']?.vt;
+  if (!t) return '';
+  const line = (key, color) => {
+    const a = t.rows.map(r => r[key] / t.rows[0][key] * 100);
+    const all = t.rows.flatMap(r => [r.k / t.rows[0].k * 100, r.v / t.rows[0].v * 100]);
+    const lo = Math.min(...all), hi = Math.max(...all);
+    return `<polyline fill="none" stroke="${color}" stroke-width="2" points="${a.map((x, i) => `${i / (a.length - 1) * 300},${104 - (x - lo) / (hi - lo || 1) * 100}`).join(' ')}"/>`;
+  };
+  const sign = x => (x >= 0 ? '+' : '') + x.toFixed(1) + '%';
+  const info = [['해당 없음','뚜렷한 모양이 아닙니다'],['① 긍정적 흐름','코스피 상승, 변동성 하락'],['② 불안한 상승','함께 상승, 출렁임 주의'],['③ 급락 후 진정','반등 관찰 (바로 매수 신호는 아님)']][t.type];
+  return `<div class="card"><div class="row"><b>코스피 vs 변동성</b><span class="s">최근 25거래일</span></div>
+    <div><span class="badge st${[0,2,3,1][t.type]}">${info[0]}</span> <span class="s">${info[1]}</span></div>
+    <svg viewBox="0 0 300 108" style="width:100%;display:block;margin:6px 0">${line('k','#818cf8')}${line('v','#34d399')}</svg>
+    <div class="s"><span style="color:#818cf8">■ 코스피 ${sign(t.dk)}</span> · <span style="color:#34d399">■ 20일 변동성 ${sign(t.dv)}</span><br>시작점을 100으로 맞춤 · VKOSPI가 아닌 실제 변동성이라 반응이 느립니다</div></div>`;
+}
+let news = null, newsError = '';
+async function loadNews() {
+  if (!S.newsProxy) return;
+  try {
+    const res = await fetch(S.newsProxy, {signal:AbortSignal.timeout(10000)});
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const j = await res.json();
+    if (!Array.isArray(j) || !j.length) throw new Error('속보 없음');
+    news = j; newsError = '';
+  } catch (e) { newsError = e.message; }
+  showTicker();
+}
+let tickerHtml = '';
+function showTicker() {
+  const box = $('#ticker');
+  const grade = t => /폭락|서킷|사이드카|전쟁|부도|계엄|패닉/.test(t) ? '<span class="badge st4">강</span> ' : /급락|하락|매도|긴축|금리 ?인상|관세|우려|약세/.test(t) ? '<span class="badge st3">중</span> ' : '● ';
+  const html = !S.newsProxy ? '<span class="s">⚙ 설정에 속보 Worker 주소를 넣으세요</span>'
+    : !news ? `<span class="s">${newsError ? '속보 조회 실패: ' + esc(newsError) : '속보 불러오는 중…'}</span>`
+    : (newsError ? '<span class="s">갱신 실패(이전 속보)</span>' : '') + news.slice(0, 8).map(n => {
+      const link = /^https?:\/\//.test(n.link) ? n.link : '#';
+      return `<a href="${esc(link)}" target="_blank" rel="noopener">${grade(n.title)}${esc(n.title)}</a>`;
+    }).join('');
+  if (html === tickerHtml) return;
+  tickerHtml = html;
+  box.innerHTML = `<div>${html}</div>`;
+  const run = box.firstChild;
+  if (news && S.newsProxy) run.style.animation = `tick ${Math.max(15, (run.scrollWidth + box.clientWidth) / 60)}s linear infinite`;
+  else run.style.paddingLeft = '12px';
+}
+
 /* ---------- 분석 ---------- */
 function analyze(symbol, s = {}) {
   const d = S.cache[symbol];
@@ -344,7 +464,7 @@ function viewMain() {
   const cur = items.find(i => i.id === selected) || items[0];
   const a = analyze(cur.id, cur.s);
   const unit = cur.index ? '' : '원', dec = cur.index ? 2 : 0;
-  let html = '<div class="grid2">' + INDICES.map(i => {
+  let html = fgCard() + volCard() + '<div class="grid2">' + INDICES.map(i => {
     const x = analyze(i.id);
     return `<div class="card" data-pick="${i.id}"><div class="row"><b>${i.name}</b>${x ? pct(x.change) : ''}</div>
       <div class="big">${x ? num(x.d.price, 2) : '-'}</div>${badge(x)}<canvas data-h="76" data-mini="${i.id}"></canvas></div>`;
@@ -476,6 +596,7 @@ function openF126() {
 }
 
 function render() {
+  showTicker();
   $('#nav').innerHTML = ['실시간 판독','종목 스캔','비중 계산','이탈·익절','1:2:6'].map((t, i) => `<button data-tab="${i}" class="${i === tab ? 'on' : ''}">${t}</button>`).join('');
   $('#main').hidden = tab === 4; $('#f126').hidden = tab !== 4;
   if (tab === 4) return openF126();
@@ -528,7 +649,7 @@ document.addEventListener('click', e => {
   else if (t.id === 'add') openStock(null);
   else if (t.id === 'refresh') refresh();
   else if (t.id === 'setting') {
-    const f = $('#setForm'); f.elements.proxy.value = S.proxy; f.elements.flowProxy.value = S.flowProxy || ''; f.elements.overheat.value = S.overheat;
+    const f = $('#setForm'); f.elements.proxy.value = S.proxy; f.elements.flowProxy.value = S.flowProxy || ''; f.elements.overheat.value = S.overheat; f.elements.newsProxy.value = S.newsProxy || '';
     $('#setDlg').showModal();
   } else if (t.id === 'del') {
     if (removeStock(editing)) $('#stockDlg').close();
@@ -577,6 +698,7 @@ $('#setForm').addEventListener('submit', e => {
   e.preventDefault();
   S.proxy = e.target.elements.proxy.value.trim();
   S.flowProxy = e.target.elements.flowProxy.value.trim();
+  S.newsProxy = e.target.elements.newsProxy.value.trim(); news = null; newsError = '';
   S.overheat = Number(e.target.elements.overheat.value) || 18;
   save(); $('#setDlg').close(); refresh();
 });
