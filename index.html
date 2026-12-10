@@ -55,6 +55,9 @@ label{display:block;font-size:11px;color:#94a3b8;margin-top:8px}
 .first>.vol{flex:1;display:flex;flex-direction:column}
 .vbox{position:relative;flex:1;min-height:110px;margin:4px 0}
 .vbox svg{position:absolute;inset:0;width:100%;height:100%}
+.fgt{margin-top:6px;padding:6px 8px;border-radius:8px;background:#1e293b;font-size:12px;line-height:1.45}
+@media(max-height:800px){.first .vbox{min-height:46px}.fgt{margin-top:4px;padding:5px 8px}}
+@media(max-height:700px){.fgt{margin-top:3px;padding:4px 7px;font-size:11px;line-height:1.35}.first .vbox{min-height:44px}.first .fgt .s{font-size:10px}}
 @media(max-height:900px){.first .xtra{display:none}.first .card{padding:7px 10px}.first>.grid2{margin-bottom:6px}.first>.card:last-child{margin-top:-2px}.vbox{min-height:64px;margin:2px 0}.first .fg{margin:4px 0 2px}}
 @media(max-height:700px){.first{line-height:1.3}.first .big{font-size:17px}.first .fgn,.first .fgn+.row{display:none}}
 [hidden]{display:none!important}
@@ -338,6 +341,19 @@ function fearGreed(days) {
   return {score:now.score, parts:now.parts, prev:scores[scores.length - 2], old:scores[0], span:scores.length - 1,
     warn:now.score < 75 && scores.slice(-11, -1).some(v => v >= 75)};
 }
+// 점수 구간별 상황 설명
+function fgText(g) {
+  const [now, todo] = g.score < 25 ? ['투매가 나오기 쉬운 매우 불안한 상태입니다.', '바닥 근처일 수도, 더 빠질 수도 있어 반등 확인 전 매수는 서두르지 마세요.']
+    : g.score < 45 ? ['투자심리가 위축되어 시장이 힘을 잃은 상태입니다.', '신규 매수는 천천히, 보유 종목은 청산선을 확인하세요.']
+    : g.score <= 55 ? ['매수와 매도 심리가 비슷해 방향이 뚜렷하지 않습니다.', '지수보다 종목별 추세를 보고 판단하세요.']
+    : g.score <= 75 ? ['매수 심리가 강해 오름세에 무게가 실린 상태입니다.', '추격 매수는 주의하고, 보유 종목은 청산선을 지키며 지켜보세요.']
+    : ['기대가 지나쳐 과열된 상태입니다.', '급한 반전에 대비해 신규 매수를 줄이고 청산선을 꼭 지키세요.'];
+  const d = g.score - g.old;
+  const flow = d <= -10 ? '심리가 빠르게 식는 중' : d >= 10 ? '심리가 살아나는 중' : '큰 변화 없음';
+  const weak = g.parts.indexOf(Math.min(...g.parts));
+  const cause = g.score < 45 ? ` · 가장 약한 것: ${['지수가 125일 평균 대비 낮음', '최근 14일 하락폭이 큼', '52주 저점 쪽에 가까움', '출렁임이 큼'][weak]}` : '';
+  return `<div class="fgt"><b>${now}</b> ${todo}<div class="s">${g.span}일 전 ${g.old} → 지금 ${g.score}: ${flow}${cause}</div>${g.warn ? '<div class="s" style="color:#fca5a5">⚠ 하락 주의 · 10거래일 안에 75 이상에서 내려옴</div>' : ''}</div>`;
+}
 function fgCard() {
   const d = S.cache['^KS11'], g = d && d.fg;
   const level = v => v < 25 ? ['극단적 공포','#60a5fa'] : v < 45 ? ['공포','#2dd4bf'] : v <= 55 ? ['중립','#a3e635'] : v <= 75 ? ['탐욕','#fbbf24'] : ['극단적 탐욕','#fb7185'];
@@ -349,7 +365,7 @@ function fgCard() {
     <div class="fg">${[25,45,55,75].map(v => `<i style="left:${v}%"></i>`).join('')}${g ? `<b style="left:${g.score}%"></b>` : ''}</div>
     <div class="fgn">${[0,25,45,55,75,100].map(v => `<span style="left:${v}%;transform:translateX(-${v}%)">${v}</span>`).join('')}</div>
     <div class="row s"><span>극단 공포</span><span>공포</span><span>중립</span><span>탐욕</span><span>극단 탐욕</span></div>
-    ${g && g.warn ? '<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#7f1d1d">⚠ 하락 주의 · 최근 10거래일 안에 75 이상이었다가 내려왔습니다</div>' : ''}
+    ${g ? fgText(g) : ''}
     ${g ? `<div class="s xtra" style="margin-top:2px">이동평균 ${g.parts[0]} · RSI ${g.parts[1]} · 52주 위치 ${g.parts[2]} · 안정도 ${g.parts[3]} · 기준일 ${d.date}${errors['^KS11'] ? ' · ⚠ 갱신 실패 (이전 값)' : ''} · 자체 계산, 검증 전 참고용</div>` : ''}</div>`;
 }
 
