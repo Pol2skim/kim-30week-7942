@@ -68,6 +68,7 @@ label{display:block;font-size:11px;color:#94a3b8;margin-top:8px}
 main.t3 label{margin-top:4px}
 @media(max-height:700px){main.t3{padding-top:6px}main.t3 .card{margin-bottom:6px;padding:8px 10px}}
 main.t2 label{margin-top:4px}main.t2 .card input,main.t2 .card select,main.t2 .card button{padding-top:5px;padding-bottom:5px}
+.water{margin-top:6px;border-top:1px solid #1e293b;padding-top:6px}.water .row{justify-content:flex-start;gap:6px}.water input{width:64px;min-width:0;padding:4px 6px;text-align:right}.water input.wp{width:104px}
 </style>
 </head>
 <body>
@@ -677,6 +678,24 @@ function trailLabel(s) {
   const [cls, text] = trailState(r);
   return `<div class="row" style="margin-top:4px"><span class="s">청산가 <b>${num(r.line)}원</b></span><span class="badge st${cls}">${text}</span></div>`;
 }
+// 물타기 계산: 추가 매수 후 평단 미리보기 (저장하지 않음)
+const water = {};
+const waterPrice = s => water[s.code]?.price ?? Math.round(S.cache[sym(s)]?.price || 0);
+function waterResult(s) {
+  const n = Math.floor(Number(water[s.code]?.qty ?? 1)), price = Number(waterPrice(s)), now = S.cache[sym(s)]?.price;
+  if (!(s.avg > 0)) return '<span class="s">평단을 입력하면 계산됩니다.</span>';
+  if (!(n > 0 && price > 0)) return '<span class="s">수량과 가격을 입력하세요.</span>';
+  const avg = (s.qty * s.avg + n * price) / (s.qty + n), diff = avg - s.avg, even = now ? (avg / now - 1) * 100 : null;
+  return `<div>새 평단 <b style="font-size:16px">${num(avg)}원</b> <span class="${diff > 0 ? 'up' : 'down'}">${Math.abs(diff) < 0.5 ? '변화 없음' : (diff > 0 ? '▲' : '▼') + num(Math.abs(diff)) + '원'}</span></div>
+    <div class="s">추가 ${num(n * price)}원 · 총 ${num(s.qty + n)}주${even == null ? '' : even > 0 ? ` · 본전까지 +${even.toFixed(1)}%` : ' · 현재가가 평단 이상'}</div>`;
+}
+function waterBox(s, a) {
+  const warn = [!a.short && a.stage === 4 && '4단계(하락) 구간: 물타기 금지', s.stop > 0 && a.d.price <= s.stop && '손절가 이하입니다'].filter(Boolean);
+  return `<div class="water"><div class="row"><b style="white-space:nowrap">💧 물타기</b>
+      <input type="number" inputmode="numeric" min="1" step="1" data-water="${s.code}:qty" value="${water[s.code]?.qty ?? 1}" aria-label="추가 수량"><span>주</span>
+      <input class="wp" type="number" inputmode="numeric" min="1" step="any" data-water="${s.code}:price" value="${waterPrice(s) || ''}" aria-label="매수 가격"><span>원</span></div>
+    <div id="wr_${s.code}">${waterResult(s)}</div>${warn.length ? `<div class="s" style="color:#fbbf24">⚠ ${warn.join(' · ')}</div>` : ''}</div>`;
+}
 function viewHold() {
   let total = 0;
   const cards = S.list.map((s, i) => {
@@ -699,7 +718,7 @@ function viewHold() {
       <div>${num(s.qty)}주 · 평단 ${s.avg ? num(s.avg) : '미입력'} · 평가 ${num(value)}원</div>
       <div>현재가 <b>${num(a.d.price)}원</b> ${chg(a.d.price, a.d.prev)}</div>
       ${pnl == null ? '' : `<div>평가손익 <b class="${pnl >= 0 ? 'up' : 'down'}">${pnl >= 0 ? '+' : ''}${num((a.d.price - s.avg) * s.qty)}원</b> ${pct(pnl)}</div>`}
-      <div class="badge st${cls}">${act}</div>${detail}${trailLabel(s)}</div>`;
+      <div class="badge st${cls}">${act}</div>${detail}${trailLabel(s)}${waterBox(s, a)}</div>`;
   }).join('');
   return `<div class="card"><div class="s">총 평가액</div><div class="big">${num(total)}원</div></div>` + (cards || '<div class="card">보유 종목이 없습니다.</div>') + '<div class="s">권장 비율은 검증되지 않은 참고용 점수 규칙이며, 투자 판단과 책임은 본인에게 있습니다.</div>';
 }
@@ -1143,6 +1162,13 @@ document.addEventListener('click', e => {
   }
 });
 document.addEventListener('input', e => {
+  const wt = e.target.dataset.water;
+  if (wt) {
+    const [code, k] = wt.split(':'), x = S.list.find(v => v.code === code);
+    (water[code] ||= {})[k] = e.target.value;
+    $('#wr_' + code).innerHTML = waterResult(x);
+    return;
+  }
   const mk = e.target.dataset.madi;
   if (mk) {
     const v = Number(e.target.value) || 0, m = /^([tw])([0-2])$/.exec(mk);
@@ -1260,7 +1286,11 @@ async function checkVersion() {
   try {
     const res = await fetch(location.pathname + '?check=' + Date.now(), {method:'HEAD', cache:'no-store'});
     const server = Date.parse(res.headers.get('last-modified'));
-    if (res.ok && server > Date.parse(document.lastModified) + 2000) $('#newver').hidden = false;
+    if (!(res.ok && server > Date.parse(document.lastModified) + 2000)) return;
+    // 같은 새 버전은 한 번만 안내
+    if (localStorage.getItem('w30_notified') === String(server)) return;
+    localStorage.setItem('w30_notified', String(server));
+    $('#newver').hidden = false;
   } catch (e) {}
 }
 $('#newver').addEventListener('click', async () => {
