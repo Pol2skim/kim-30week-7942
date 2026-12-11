@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="build" content="20261212-0850">
 <title>30주선 마스터</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -123,6 +124,10 @@ main.t2 label{margin-top:4px}main.t2 .card input,main.t2 .card select,main.t2 .c
     <input name="newsProxy" type="url" placeholder="https://news-proxy.계정.workers.dev">
     <label>과열 이격 기준 (%)</label>
     <input name="overheat" type="number" min="5" max="50">
+    <div style="margin-top:12px;border-top:1px solid #334155;padding-top:8px">
+      <b>앱 버전</b> <span class="s" id="verNow"></span>
+      <button type="button" id="verCheck" style="width:100%;margin-top:6px">🔄 새 버전 확인</button><div class="s" id="verMsg"></div>
+    </div>
     <div style="margin-top:12px;border-top:1px solid #334155;padding-top:8px">
       <b>내 데이터 백업</b><div class="s">종목·수량·평단·설정·누적 수급을 파일로 저장합니다. 파일에 보유 내역이 담기니 공개 저장소에는 올리지 마세요.</div>
       <div class="grid2" style="margin-top:6px"><button type="button" id="backup">⬇ 백업 저장</button><button type="button" id="restore">⬆ 복원</button></div>
@@ -1323,8 +1328,10 @@ document.addEventListener('click', e => {
   else if (d.open) { selected = d.open; view.off = 0; tab = 0; page[0] = 1; render(); }
   else if (t.id === 'add') openStock(null);
   else if (t.id === 'refresh') refresh();
+  else if (t.id === 'verCheck') verManual();
   else if (t.id === 'setting') {
     const f = $('#setForm'); f.elements.proxy.value = S.proxy; f.elements.flowProxy.value = S.flowProxy || ''; f.elements.overheat.value = S.overheat; f.elements.newsProxy.value = S.newsProxy || '';
+    $('#verNow').textContent = BUILD || '(없음)'; $('#verMsg').textContent = '';
     $('#setDlg').showModal();
   } else if (t.id === 'del') {
     if (removeStock(editing)) $('#stockDlg').close();
@@ -1457,17 +1464,32 @@ try {
   }
 } catch (e) {}
 // 업로드된 새 파일 확인: 서버의 수정 시각이 지금 화면보다 최신이면, 적용할 때까지 버튼 표시
+const BUILD = document.querySelector('meta[name=build]')?.content || '';
+// 서버 파일의 버전 번호(맨 위 meta)를 읽어 지금 화면보다 새것이면 적용할 때까지 버튼 표시
+async function remoteBuild() {
+  const res = await fetch(location.pathname + '?check=' + Date.now(), {cache:'no-store', headers:{Range:'bytes=0-4095'}});
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return /name="build" content="([^"]+)"/.exec(await res.text())?.[1] || '';
+}
 async function checkVersion() {
-  if (!location.protocol.startsWith('http')) return;
+  if (!location.protocol.startsWith('http') || !BUILD) return;
   try {
-    const res = await fetch(location.pathname + '?check=' + Date.now(), {method:'HEAD', cache:'no-store'});
-    const server = Date.parse(res.headers.get('last-modified'));
-    if (!res.ok || !server) return;
-    const hidden = !(server > Date.parse(document.lastModified) + 2000);
+    const remote = await remoteBuild(), hidden = !(remote > BUILD);
     if ($('#newver').hidden === hidden) return;
     $('#newver').hidden = hidden;
     if (document.activeElement?.tagName !== 'INPUT') render();
   } catch (e) {}
+}
+// 설정 화면의 수동 확인
+async function verManual() {
+  const out = $('#verMsg');
+  out.textContent = '확인 중…';
+  try {
+    const remote = await remoteBuild();
+    if (!remote) out.textContent = `서버 파일에서 버전을 읽지 못했습니다 (지금 ${BUILD || '없음'}).`;
+    else if (remote > BUILD) { out.textContent = `새 버전 ${remote} 이 있습니다. 적용합니다…`; await fetch(location.href, {cache:'reload'}); location.reload(); }
+    else out.textContent = `최신 버전입니다 (지금 ${BUILD}, 서버 ${remote}).`;
+  } catch (e) { out.textContent = '확인 실패: ' + e.message; }
 }
 $('#newver').addEventListener('click', async () => {
   try { await fetch(location.href, {cache:'reload'}); } catch (e) { return alert('인터넷 연결을 확인하세요.'); }
