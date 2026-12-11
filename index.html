@@ -190,7 +190,7 @@ function parse(json) {
     w.close = d.close; w.high = Math.max(w.high, d.high); w.low = Math.min(w.low, d.low); w.vol += d.vol;
   });
   weeks[weeks.length - 1].close = price;
-  return {daily:days.slice(-500).map(d => [d.date, d.close, d.high, d.low]), name:r.meta.longName || r.meta.shortName || '', price, vt:volTrend(days.map((d, i) => i === days.length - 1 ? {...d, close:price} : d)), fg:fearGreed(days.map((d, i) => i === days.length - 1 ? {...d, close:price} : d)), prev:live ? prevClose(price, live.ratio, prev?.close) : prev ? prev.close : price, date, weeks,
+  return {daily:days.slice(-500).map(d => [d.date, d.close, d.high, d.low]), name:r.meta.longName || r.meta.shortName || '', price, vr:volRatio(days), vt:volTrend(days.map((d, i) => i === days.length - 1 ? {...d, close:price} : d)), fg:fearGreed(days.map((d, i) => i === days.length - 1 ? {...d, close:price} : d)), prev:live ? prevClose(price, live.ratio, prev?.close) : prev ? prev.close : price, date, weeks,
     source:live ? `네이버 ${live.time} 체결` : '⚠ 야후 지연 시세'};
 }
 
@@ -370,6 +370,40 @@ function fgCard() {
     ${g ? `<div class="s xtra" style="margin-top:2px">이동평균 ${g.parts[0]} · RSI ${g.parts[1]} · 52주 위치 ${g.parts[2]} · 안정도 ${g.parts[3]} · 기준일 ${d.date}${errors['^KS11'] ? ' · ⚠ 갱신 실패 (이전 값)' : ''} · 자체 계산, 검증 전 참고용</div>` : ''}</div>`;
 }
 
+/* ---------- 시장 조건 점검 ---------- */
+// 마감된 마지막 거래일의 거래량을 그 전 20일 평균과 비교
+function volRatio(days) {
+  const now = new Date(Date.now() + 32400000), today = now.toISOString().slice(0, 10);
+  const open = now.getUTCHours() * 60 + now.getUTCMinutes() < 940;
+  const list = days.filter(d => d.vol > 0 && (d.date < today || (d.date === today && !open)));
+  if (list.length < 21) return null;
+  const last = list[list.length - 1];
+  const avg = list.slice(-21, -1).reduce((t, d) => t + d.vol, 0) / 20;
+  return {date:last.date, ratio:last.vol / avg, up:last.close > list[list.length - 2].close};
+}
+function marketChecks() {
+  const a = analyze('^KS11');
+  const md = d => d.slice(5).replace('-', '/');
+  const vr = a?.d.vr, days = closedDays(a?.d);
+  const low = list => Math.min(...list.map(x => x[3]));
+  const held = days.length >= 20 ? low(days.slice(-5)) >= low(days.slice(-20, -5)) : null;
+  const f = S.mkFlow?.day === kstDay(Date.now() / 1000) ? S.mkFlow.ok : null;
+  return [
+    ['지수가 30주선 위', a && !a.short ? a.d.price >= a.ma30 : null, a && !a.short ? `이격 ${a.disp >= 0 ? '+' : ''}${a.disp.toFixed(1)}%` : '자료 없음'],
+    ['거래량 늘며 상승', vr ? vr.up && vr.ratio >= 1 : null, vr ? `${md(vr.date)} ${vr.up ? '상승' : '하락'} · 20일 평균의 ${vr.ratio.toFixed(2)}배` : '자료 없음'],
+    ['저점 지키는 중', held, held == null ? '자료 없음' : `최근 5일 저점 ${num(low(days.slice(-5)), 2)} / 직전 15일 ${num(low(days.slice(-20, -5)), 2)}`],
+    ['외국인·기관 수급 개선', f, f == null ? '직접 확인 후 아래에서 선택' : '오늘 직접 선택']
+  ];
+}
+function checkCard() {
+  const list = marketChecks(), met = list.filter(x => x[1] === true).length, known = list.filter(x => x[1] !== null).length;
+  const f = list[3][1];
+  return `<div class="card"><div class="row"><b>코스피 시장 조건 점검</b><span class="badge st${met >= 3 ? 2 : met === 2 ? 3 : known < 3 ? 0 : 4}">${met} / 4 충족</span></div>
+    ${list.map(([name, ok, note]) => `<div style="padding:7px 0;border-bottom:1px solid #1e293b"><div>${ok === true ? '✅' : ok === false ? '❌' : '▫️'} <b>${name}</b></div><div class="s">${note}</div></div>`).join('')}
+    <div class="chips" style="margin:8px 0 4px"><span class="s" style="align-self:center">수급:</span>${[['y','개선', f === true],['n','아님', f === false],['x','미확인', f === null]].map(([v, t, on]) => `<button data-mkflow="${v}" class="${on ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <div class="s">${known < 4 ? `미확인 항목 ${4 - known}개 · ` : ''}${errors['^KS11'] ? '⚠ 갱신 실패(이전 값) · ' : ''}참고용 점검이며 매수·매도 신호가 아닙니다.</div></div>`;
+}
+
 /* ---------- 코스피 vs 변동성 · 속보 ---------- */
 function volTrend(days) {
   if (days.length < 46) return null;
@@ -541,6 +575,7 @@ function viewMain() {
   }).join('') + '</div>' + volCard() + fgCard() + '</div>';
   html += '<div data-p="3">' + futCard() + '</div>';
   html += '<div data-p="1 2 3">' + groupChips() + '<div class="chips">' + items.map(i => `<button data-pick="${i.id}" class="${i.id === cur.id ? 'on' : ''}">${esc(i.name)}</button>`).join('') + '</div></div>';
+  html += '<div data-p="4">' + checkCard() + '</div>';
   if (!a) return html + `<div class="card" data-p="1 2">${esc(cur.name)} 시세가 아직 없습니다. ${errors[cur.id] ? esc(errors[cur.id]) : ''}</div>`;
   html += `<div class="card" data-p="1"><div class="row"><b class="nm">${esc(cur.name)}</b>${badge(a)}</div>
     <div class="row"><span><span class="big">${num(a.d.price, dec)}${unit}</span> ${chg(a.d.price, a.d.prev, dec, unit)}</span>
@@ -707,6 +742,7 @@ function viewHold() {
     let act = '보유 유지', cls = 2, plan = null;
     if (a.short) { act = '판정 불가'; cls = 0; if (s.stop && a.d.price <= s.stop) plan = {cls:4, title:'손절가 이탈', pct:100, kind:'매도', parts:['손절 원칙 100%'], missing:[]}; }
     else plan = sellPlan(s, a);
+    if (!plan && trailOf(s)?.hit) { act = '청산선 이탈 · 매도 검토'; cls = 4; }
     let detail = '';
     if (plan) {
       act = plan.title; cls = plan.cls;
@@ -1024,7 +1060,7 @@ function viewScan() {
     + '<div class="s">시가총액은 확인하지 않습니다. 매수 추천이 아닌 참고용입니다.</div>';
 }
 
-const PAGES = {0:['시장','차트','판정','수급·선물'], 2:['A 일부매수','B 손절폭','C 오르내림','손절 계산'], 3:['보유종목','청산선','폭 비교','마디익절','익절 판정'], 4:['시세·보유','신호','차트','수량']};
+const PAGES = {0:['시장','차트','판정','수급·선물','점검'], 2:['A 일부매수','B 손절폭','C 오르내림','손절 계산'], 3:['보유종목','청산선','폭 비교','마디익절','익절 판정'], 4:['시세·보유','신호','차트','수량']};
 const page = {0:0, 2:0, 3:0, 4:0}, listPage = {1:0, 3:0, 5:0};
 function subBar() {
   const box = $('#sub'), names = PAGES[tab];
@@ -1133,6 +1169,7 @@ document.addEventListener('click', e => {
   else if (d.unit) { const [k, u] = d.unit.split(':'); if (S.pc[k] !== u) { S.pc[k] = u; S.pc[k[0]] = 0; save(); render(); } }
   else if (d.dir) { S.pc.dir = +d.dir; save(); render(); }
   else if (d.group) { group = d.group; render(); }
+  else if (d.mkflow) { S.mkFlow = {day:kstDay(Date.now() / 1000), ok:d.mkflow === 'x' ? null : d.mkflow === 'y'}; save(); render(); }
   else if (d.use) { const [code, m] = d.use.split(':'); (S.trail[code] ||= {buy:'', auto:''}).mode = m === 'atr' ? m : +m; save(); render(); }
   else if (d.chk) { S.madi.chk[d.chk] = !S.madi.chk[d.chk]; save(); render(); }
   else if (d.preset) { S.madi.w = d.preset.split(',').map(Number); save(); render(); }
