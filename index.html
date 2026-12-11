@@ -11,6 +11,7 @@ body{margin:0;background:#03050a;color:#f8fafc;font:13px/1.5 'Noto Sans KR',syst
 header{display:flex;gap:6px;align-items:center;padding:10px 12px;border-bottom:1px solid #1e293b}
 header b{font-size:15px;flex:1}
 main{flex:1;overflow-y:auto;padding:10px 12px}
+#chart{touch-action:pan-y;cursor:grab}
 nav{display:grid;grid-template-columns:repeat(6,1fr);gap:3px;padding:6px;border-top:1px solid #1e293b}
 button,input,select{font:inherit;color:#f8fafc;background:#1e293b;border:1px solid #334155;border-radius:10px;padding:7px 10px}
 input,select{width:100%;background:#0f172a}
@@ -291,7 +292,8 @@ async function loadLong(symbol) {
       const x = new Date(kstDay(t) + 'T00:00:00Z');
       x.setUTCDate(x.getUTCDate() - (x.getUTCDay() + 6) % 7);
       const k = x.toISOString().slice(0, 10);
-      map.set(k, {k, close:q.close[i]});
+      const hi = q.high?.[i] ?? q.close[i], lo = q.low?.[i] ?? q.close[i], old = map.get(k);
+      map.set(k, {k, close:q.close[i], high:old ? Math.max(old.high, hi) : hi, low:old ? Math.min(old.low, lo) : lo});
     });
     longData[symbol] = [...map.values()];
     longState[symbol] = 'ok';
@@ -510,6 +512,7 @@ const NAMES = ['데이터 부족','1단계 바닥','2단계 상승','3단계 천
 const badge = a => a ? `<span class="badge st${a.stage}">${NAMES[a.stage]}${a.hot ? ' · 과열' : ''}</span>` : '<span class="badge st0">시세 없음</span>';
 
 function draw(canvas, a, lines) {
+  if (canvas.id === 'chart') return drawMain(canvas, a, lines);
   const W = canvas.clientWidth, H = Number(canvas.dataset.h), dpr = devicePixelRatio || 1;
   canvas.width = W * dpr; canvas.height = H * dpr; canvas.style.height = H + 'px';
   const c = canvas.getContext('2d'); c.scale(dpr, dpr);
@@ -562,6 +565,137 @@ function draw(canvas, a, lines) {
   path(ma, '#818cf8'); path(price, '#34d399');
 }
 
+/* ---------- 주봉 메인 차트: 10년 좌우 이동 · 일목구름 ---------- */
+const view = {off:0, per:5, span:52};
+const addWeeks = (k, j) => { const x = new Date(k + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + 7 * j); return x.toISOString().slice(0, 10); };
+// 주봉 일목균형표: 전환 9주, 기준 26주, 선행B 52주, 선행스팬은 26주 앞에 그림
+function ichimoku(weeks) {
+  const n = weeks.length, hi = w => w.high ?? w.close, lo = w => w.low ?? w.close;
+  const mid = (i, p) => {
+    if (i < p - 1) return null;
+    let h = -Infinity, l = Infinity;
+    for (let k = i - p + 1; k <= i; k++) { h = Math.max(h, hi(weeks[k])); l = Math.min(l, lo(weeks[k])); }
+    return (h + l) / 2;
+  };
+  const T = weeks.map((_, i) => mid(i, 9)), K = weeks.map((_, i) => mid(i, 26)), B = weeks.map((_, i) => mid(i, 52));
+  const A2 = [], B2 = [];
+  for (let j = 0; j < n + 26; j++) {
+    const i = j - 26;
+    A2.push(i >= 0 && T[i] != null && K[i] != null ? (T[i] + K[i]) / 2 : null);
+    B2.push(i >= 0 && B[i] != null ? B[i] : null);
+  }
+  return {A:A2, B:B2};
+}
+function drawMain(canvas, a, lines) {
+  const W = canvas.clientWidth, H = Number(canvas.dataset.h), dpr = devicePixelRatio || 1;
+  canvas.width = W * dpr; canvas.height = H * dpr; canvas.style.height = H + 'px';
+  const c = canvas.getContext('2d'); c.scale(dpr, dpr);
+  const h = history(canvas.dataset.symbol, a.d), weeks = h.weeks, n = weeks.length, right = 55;
+  const cloud = !!S.cloud, total = n + (cloud ? 26 : 0), span = Math.max(2, Math.min(years * 52 + (cloud ? 26 : 0), total));
+  const off = view.off = Math.max(0, Math.min(total - span, Math.round(view.off)));
+  const end = total - 1 - off, start = end - span + 1;
+  view.span = span; view.per = (W - right - 4) / Math.max(1, span - 1);
+  const key = i => i < n ? weeks[i].k : addWeeks(weeks[n - 1].k, i - n + 1);
+  const ich = cloud ? ichimoku(weeks) : null;
+  const x = i => 2 + (i - start) * view.per;
+  const last = Math.min(end, n - 1), vals = [];
+  for (let i = start; i <= last; i++) { vals.push(weeks[i].close); if (h.ma[i] != null) vals.push(h.ma[i]); }
+  if (cloud) for (let i = start; i <= end; i++) { if (ich.A[i] != null) vals.push(ich.A[i]); if (ich.B[i] != null) vals.push(ich.B[i]); }
+  const extra = lines && !a.short ? [[a.boxHigh, '#22d3ee'], [a.stop, '#f43f5e']] : [];
+  extra.forEach(e => vals.push(e[0]));
+  const lo = Math.min(...vals), hi = Math.max(...vals), y = v => 8 + (1 - (v - lo) / (hi - lo || 1)) * (H - 30);
+  // 단계 배경 (구름이 켜지면 더 옅게)
+  const bg = ['', '#4f46e5', '#059669', '#d97706', '#e11d48'], alpha = cloud ? '1a' : '33';
+  for (let i = Math.max(start, 0); i <= last; i++) { const st = h.stages[i]; if (st) { c.fillStyle = bg[st] + alpha; c.fillRect(x(i) - view.per / 2, 4, view.per + .5, H - 22); } }
+  // 가격 눈금
+  c.strokeStyle = '#33415599'; c.lineWidth = 1; c.font = '10px sans-serif'; c.textAlign = 'left';
+  for (let g = 0; g <= 4; g++) {
+    const v = lo + (hi - lo) * g / 4;
+    c.beginPath(); c.moveTo(2, y(v)); c.lineTo(W - right, y(v)); c.stroke();
+    c.fillStyle = '#94a3b8'; c.fillText(num(v), W - right + 3, y(v) + 3);
+  }
+  // 월·연 구분선
+  const part = span > 78 ? 4 : 7;
+  c.textAlign = 'center'; c.strokeStyle = '#2b3a55'; let lastLabel = -99;
+  for (let i = start + 1; i <= end; i++) {
+    const k = key(i);
+    if (k.slice(0, part) === key(i - 1).slice(0, part)) continue;
+    const px = x(i), month = Number(k.slice(5, 7));
+    c.beginPath(); c.moveTo(px, 4); c.lineTo(px, H - 18); c.stroke();
+    if (px - lastLabel >= 18 && px > 7) {
+      c.fillStyle = month === 1 ? '#f8fafc' : '#94a3b8';
+      c.fillText(month === 1 || part === 4 ? k.slice(2, 4) + '년' : String(month), px, H - 5);
+      lastLabel = px;
+    }
+  }
+  c.textAlign = 'left';
+  // 구름: 같은 방향 구간을 하나의 면으로
+  if (cloud) {
+    const ok = i => i >= 0 && ich.A[i] != null && ich.B[i] != null;
+    let i = start;
+    while (i < end) {
+      if (!ok(i) || !ok(i + 1)) { i++; continue; }
+      const up = ich.A[i] >= ich.B[i]; let j = i;
+      while (j + 1 <= end && ok(j + 1) && (ich.A[j + 1] >= ich.B[j + 1]) === up) j++;
+      if (j > i) {
+        c.fillStyle = up ? 'rgba(251,146,60,.40)' : 'rgba(56,189,248,.36)'; c.beginPath();
+        for (let k = i; k <= j; k++) c.lineTo(x(k), y(Math.max(ich.A[k], ich.B[k])));
+        for (let k = j; k >= i; k--) c.lineTo(x(k), y(Math.min(ich.A[k], ich.B[k])));
+        c.fill();
+      }
+      i = j > i ? j : i + 1;
+    }
+  }
+  const path = (get, from, to, color, w) => {
+    c.strokeStyle = color; c.lineWidth = w; c.beginPath(); let on = false;
+    for (let i = from; i <= to; i++) { const v = get(i); if (v == null) { on = false; continue; } on ? c.lineTo(x(i), y(v)) : c.moveTo(x(i), y(v)); on = true; }
+    c.stroke();
+  };
+  if (cloud) { path(i => ich.A[i], start, end, '#fdba74', 1.2); path(i => ich.B[i], start, end, '#7dd3fc', 1.2); }
+  extra.forEach(([v, color]) => {
+    c.setLineDash([4, 3]); path(() => v, start, end, color, 2); c.setLineDash([]);
+    c.fillStyle = color; c.fillText(num(v), W - right, y(v) + 3);
+  });
+  path(i => h.ma[i], start, last, '#e879f9', 2);
+  path(i => weeks[i].close, start, last, '#ffffff', 2);
+  // 오늘 표시 (구름이 켜져 오른쪽이 미래일 때)
+  if (cloud && n - 1 >= start && n - 1 <= end) {
+    c.setLineDash([3, 3]); c.strokeStyle = '#fbbf24'; c.lineWidth = 1; c.beginPath(); c.moveTo(x(n - 1), 4); c.lineTo(x(n - 1), H - 18); c.stroke(); c.setLineDash([]);
+    c.fillStyle = '#fbbf24'; c.textAlign = 'center'; c.fillText('오늘', Math.min(x(n - 1), W - right - 10), 12); c.textAlign = 'left';
+  }
+  // 안내 문구
+  const rng = $('#rng'), ct = $('#cloudTxt'), tb = document.querySelector('[data-today]');
+  if (rng) rng.textContent = `${key(start).slice(0, 7).replace('-', '/')} ~ ${key(end).slice(0, 7).replace('-', '/')}${off ? ' · 과거 보는 중' : ''} · 좌우로 밀어서 이동`;
+  if (tb) tb.classList.toggle('on', off > 0);
+  if (ct) {
+    const A = cloud ? ich.A[n - 1] : null, B = cloud ? ich.B[n - 1] : null;
+    if (A == null || B == null) ct.textContent = cloud ? '구름 계산에 필요한 주봉이 부족합니다 (약 78주 필요).' : '';
+    else {
+      const p = weeks[n - 1].close, top = Math.max(A, B), bot = Math.min(A, B);
+      ct.textContent = `가격은 구름 ${p > top ? '위 (강세 쪽)' : p < bot ? '아래 (약세 쪽)' : '안 (방향 탐색)'} · ${A >= B ? '상승 구름' : '하락 구름'} · 주봉 기준이라 신호가 느린 참고용`;
+    }
+  }
+}
+function redrawMain() {
+  const chart = $('#chart');
+  if (!chart || !chart.clientWidth) return;
+  const s = S.list.find(x => sym(x) === selected), id = s ? selected : (selected.startsWith('^') ? selected : '^KS11'), a = analyze(id, s);
+  if (a && !a.short) drawMain(chart, a, !!s);
+}
+// 차트 좌우 밀기
+let drag = null;
+document.addEventListener('pointerdown', e => {
+  if (e.target.id !== 'chart') return;
+  drag = {x:e.clientX, off:view.off, id:e.pointerId};
+  try { e.target.setPointerCapture(e.pointerId); } catch (err) {}
+});
+document.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  view.off = drag.off + (e.clientX - drag.x) / view.per;
+  redrawMain();
+});
+['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, e => { if (drag && e.pointerId === drag.id) drag = null; }));
+
 /* ---------- 화면 ---------- */
 function viewMain() {
   const items = [...INDICES.map(i => ({id:i.id, name:i.name, index:true})), ...S.list.filter(inGroup).map(s => ({id:sym(s), name:s.name, s}))];
@@ -582,11 +716,14 @@ function viewMain() {
     ${cur.s ? `<button data-edit="${S.list.indexOf(cur.s)}">수정</button>` : ''}</div>
     <div class="s">${a.d.source || ''}</div>
     <div class="s">기준일 ${a.d.date} · 조회 ${new Date(a.d.at).toLocaleString('ko-KR')}${errors[cur.id] ? ' · 갱신 실패' : ''}</div>
-    <div class="chips" style="margin:6px 0">${[1,3,5,10].map(y => `<button data-years="${y}" class="${y === years ? 'on' : ''}">${y}년</button>`).join('')}</div>
+    <div class="chips" style="margin:6px 0 2px">${[1,3,5,10].map(y => `<button data-years="${y}" class="${y === years ? 'on' : ''}">${y}년</button>`).join('')}</div>
+    <div class="chips" style="margin:0 0 2px"><button data-cloud class="${S.cloud ? 'on' : ''}">☁ 구름 ${S.cloud ? 'ON' : 'OFF'}</button><button data-today>⏩ 오늘로</button></div>
+    <div class="s" id="rng" style="margin-bottom:2px"></div>
     <canvas data-h="240" id="chart" data-symbol="${cur.id}"></canvas>
+    <div class="s" id="cloudTxt"></div>
     <div class="s">배경색: <span style="color:#818cf8">■1단계</span> <span style="color:#34d399">■2단계</span> <span style="color:#fbbf24">■3단계</span> <span style="color:#fb7185">■4단계</span></div>
-    ${years > 1 && !longData[cur.id] ? `<div class="s">⚠ ${!S.flowProxy ? '장기 자료는 ⚙ 설정의 수급·선물 Worker가 필요합니다.' : longState[cur.id] === 'fail' ? '장기 자료 조회 실패 (Worker 코드를 새 버전으로 바꿨는지 확인)' : '장기 자료 불러오는 중…'}</div>` : ''}
-    <div class="s">주봉 · 세로선은 월/연 구분 · 초록 주가 / 보라 30주선 / 하늘 박스상단 / 빨강 손절</div></div>`;
+    ${!longData[cur.id] ? `<div class="s">⚠ ${!S.flowProxy ? '과거 10년 자료는 ⚙ 설정의 수급·선물 Worker가 필요합니다.' : longState[cur.id] === 'fail' ? '장기 자료 조회 실패 (Worker 코드를 새 버전으로 바꿨는지 확인)' : '장기 자료 불러오는 중…'}</div>` : ''}
+    <div class="s">주봉 · 세로선은 월/연 구분 · 흰색 주가 / 보라 30주선 / 청록 박스상단 / 빨강 손절 · 구름: 주황=상승, 하늘=하락 (26주 앞)</div></div>`;
   if (cur.s) html += '<div data-p="3">' + flowCard(cur.s.code) + '</div>';
   if (a.short) return html + '<div class="card" data-p="2">상장 후 34주 미만이라 단계를 판정하지 않습니다.</div>';
   const mk = analyze(cur.s && cur.s.market === 'KQ' ? '^KQ11' : '^KS11');
@@ -1121,7 +1258,7 @@ function render() {
   if (tab === 3 && page[3] === 3) madiShow();
   layout();
   if (tab !== 0) return;
-  if (years > 1) { const id = $('#chart')?.dataset.symbol; if (id && longState[id] !== 'fail') loadLong(id); }
+  { const id = $('#chart')?.dataset.symbol; if (id && longState[id] !== 'fail') loadLong(id); }
   document.querySelectorAll('[data-mini]').forEach(c => { const a = analyze(c.dataset.mini); if (a && c.clientWidth) draw(c, a, false); });
   const vb = $('.vbox'), vt = S.cache['^KS11']?.vt;
   if (vb && vt && vb.clientWidth && vb.clientHeight) vb.innerHTML = volSvg(vt, 300 * vb.clientHeight / vb.clientWidth);
@@ -1158,7 +1295,7 @@ function openStock(i) {
 
 document.addEventListener('click', e => {
   const t = e.target.closest('button,[data-pick],[data-open]');
-  if (t && t.dataset.years) { years = +t.dataset.years; delete longState[selected]; render(); return; }
+  if (t && t.dataset.years) { years = +t.dataset.years; view.off = 0; delete longState[selected]; render(); return; }
   if (!t) return;
   const d = t.dataset;
   if ('close' in d) t.closest('dialog').close();
@@ -1169,6 +1306,8 @@ document.addEventListener('click', e => {
   else if (d.unit) { const [k, u] = d.unit.split(':'); if (S.pc[k] !== u) { S.pc[k] = u; S.pc[k[0]] = 0; save(); render(); } }
   else if (d.dir) { S.pc.dir = +d.dir; save(); render(); }
   else if (d.group) { group = d.group; render(); }
+  else if ('cloud' in d) { S.cloud = !S.cloud; save(); render(); }
+  else if ('today' in d) { view.off = 0; render(); }
   else if (d.mkflow) { S.mkFlow = {day:kstDay(Date.now() / 1000), ok:d.mkflow === 'x' ? null : d.mkflow === 'y'}; save(); render(); }
   else if (d.use) { const [code, m] = d.use.split(':'); (S.trail[code] ||= {buy:'', auto:''}).mode = m === 'atr' ? m : +m; save(); render(); }
   else if (d.chk) { S.madi.chk[d.chk] = !S.madi.chk[d.chk]; save(); render(); }
@@ -1180,8 +1319,8 @@ document.addEventListener('click', e => {
     save(); render(); refresh();
   }
   else if (d.edit) openStock(+d.edit);
-  else if (d.pick) { selected = d.pick; if (!page[0]) page[0] = 1; render(); }
-  else if (d.open) { selected = d.open; tab = 0; page[0] = 1; render(); }
+  else if (d.pick) { selected = d.pick; view.off = 0; if (!page[0]) page[0] = 1; render(); }
+  else if (d.open) { selected = d.open; view.off = 0; tab = 0; page[0] = 1; render(); }
   else if (t.id === 'add') openStock(null);
   else if (t.id === 'refresh') refresh();
   else if (t.id === 'setting') {
