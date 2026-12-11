@@ -1317,44 +1317,29 @@ try {
     S.moved126 = true; save();
   }
 } catch (e) {}
-// 업로드된 새 파일 확인: 서버의 수정 시각이 지금 화면보다 최신이면 버튼 표시
+// 업로드된 새 파일 확인: 서버의 수정 시각이 지금 화면보다 최신이면, 적용할 때까지 버튼 표시
 async function checkVersion() {
   if (!location.protocol.startsWith('http')) return;
   try {
     const res = await fetch(location.pathname + '?check=' + Date.now(), {method:'HEAD', cache:'no-store'});
     const server = Date.parse(res.headers.get('last-modified'));
-    if (!(res.ok && server > Date.parse(document.lastModified) + 2000)) return;
-    // 같은 새 버전은 한 번만 안내
-    if (localStorage.getItem('w30_notified') === String(server)) return;
-    localStorage.setItem('w30_notified', String(server));
-    $('#newver').hidden = false;
+    if (!res.ok || !server) return;
+    const hidden = !(server > Date.parse(document.lastModified) + 2000);
+    if ($('#newver').hidden === hidden) return;
+    $('#newver').hidden = hidden;
+    if (document.activeElement?.tagName !== 'INPUT') render();
   } catch (e) {}
-}
-// 새 파일이 적용된 뒤 처음 열었을 때 한 번만 확인 안내
-function showApplied() {
-  if (!location.protocol.startsWith('http')) return;
-  const ver = Date.parse(document.lastModified);
-  try {
-    if (localStorage.getItem('w30_applied') === String(ver)) return;
-    localStorage.setItem('w30_applied', String(ver));
-  } catch (e) { return; }
-  const d = new Date(ver + 32400000).toISOString();
-  const box = document.createElement('div');
-  box.id = 'applied';
-  box.style.cssText = 'margin:6px 12px;padding:8px 10px;border-radius:10px;background:#064e3b;color:#d1fae5;font-size:13px;text-align:center;flex-shrink:0';
-  box.textContent = `✅ 새 버전이 적용됐습니다 (${d.slice(5, 10).replace('-', '/')} ${d.slice(11, 16)} 파일) · 눌러서 닫기`;
-  const close = () => { if (!box.isConnected) return; box.remove(); if (document.activeElement?.tagName !== 'INPUT') render(); };
-  box.addEventListener('click', close);
-  $('#newver').after(box);
-  setTimeout(close, 8000);
 }
 $('#newver').addEventListener('click', async () => {
   try { await fetch(location.href, {cache:'reload'}); } catch (e) { return alert('인터넷 연결을 확인하세요.'); }
   location.reload();
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
+addEventListener('focus', checkVersion);
+addEventListener('pageshow', checkVersion);
+// 앱을 켜 둔 동안에도 1분마다 확인
+setInterval(() => { if (!document.hidden) checkVersion(); }, 60000);
 checkVersion();
-showApplied();
 render(); refresh();
 </script>
 </body>
