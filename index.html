@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="build" content="20261212-1020">
+<meta name="build" content="20261212-2345">
 <title>30주선 마스터</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -112,6 +112,26 @@ main.t2 label{margin-top:4px}main.t2 .card input,main.t2 .card select,main.t2 .c
     </div>
   </form>
 </dialog>
+
+<dialog id="kpiDlg"><form id="kpiForm">
+    <b>핵심 기준 지표 수정</b>
+    <label>항목명</label><input name="label" maxlength="30">
+    <label>값</label><input name="value" maxlength="40">
+    <label>보조 설명</label><input name="sub" maxlength="40">
+    <div id="kpiPeakWrap"><label>전고점 (원, 비우면 주봉 최고가 자동)</label><input name="peak" type="number" min="0" step="any"></div>
+    <div class="row" style="margin-top:12px"><button type="button" data-close>취소</button><button class="on">저장</button></div>
+  </form></dialog>
+<dialog id="evDlg"><form id="evForm">
+    <b>일정 수정</b>
+    <label>날짜 (차트 표시용)</label><input name="date" type="date">
+    <label>날짜 표기</label><input name="dateBadge" maxlength="30">
+    <label>태그</label><input name="tag" maxlength="30">
+    <label>제목</label><input name="title" maxlength="60">
+    <label>핵심 질문</label><input name="question">
+    <label>긍정 시나리오</label><input name="positive">
+    <label>부정 시나리오</label><input name="negative">
+    <div class="row" style="margin-top:12px"><button type="button" data-close>취소</button><button class="on">저장</button></div>
+  </form></dialog>
 
 <dialog id="setDlg">
   <form id="setForm">
@@ -222,7 +242,7 @@ async function refresh() {
   S.list.forEach(s => { const n = S.cache[sym(s)]?.name; if (s.name === s.code && n) s.name = n; });
   const failed = Object.keys(errors).length;
   $('#msg').textContent = failed ? `${failed}개 조회 실패 (이전 저장값 표시, 신호 판단 주의)` : '';
-  save(); if (tab !== 5 && !((tab === 2 || tab === 3) && ['INPUT','SELECT'].includes(document.activeElement?.tagName))) render();
+  save(); if (tab !== 5 && !evTyping() && !((tab === 2 || tab === 3) && ['INPUT','SELECT'].includes(document.activeElement?.tagName))) render();
 }
 
 /* ---------- 수급 · 선물 ---------- */
@@ -255,7 +275,7 @@ async function refreshExtra() {
     }).catch(e => { futError = e.message; }),
     ...S.list.map(s => loadFlow(s.code).catch(e => { flowError[s.code] = e.message; }))
   ]);
-  save(); if (tab === 0 || (tab === 3 && !['INPUT','SELECT'].includes(document.activeElement?.tagName))) render();
+  save(); if ((tab === 0 && !evTyping()) || (tab === 3 && !['INPUT','SELECT'].includes(document.activeElement?.tagName))) render();
 }
 function futCard() {
   let body = '<div class="s">⚙ 설정에 수급·선물 Worker 주소를 넣으세요.</div>';
@@ -303,7 +323,7 @@ async function loadLong(symbol) {
     longData[symbol] = [...map.values()];
     longState[symbol] = 'ok';
   } catch (e) { longState[symbol] = 'fail'; }
-  if (tab === 0) render();
+  if (tab === 0 && !evTyping()) render();
 }
 function history(symbol, d) {
   const map = new Map((longData[symbol] || []).map(w => [w.k, w]));
@@ -608,6 +628,13 @@ function drawMain(canvas, a, lines) {
   if (cloud) for (let i = start; i <= end; i++) { if (ich.A[i] != null) vals.push(ich.A[i]); if (ich.B[i] != null) vals.push(ich.B[i]); }
   const extra = lines && !a.short ? [[a.boxHigh, '#22d3ee'], [a.stop, '#f43f5e']] : [];
   extra.forEach(e => vals.push(e[0]));
+  const stk = S.list.find(q => sym(q) === canvas.dataset.symbol), evi = stk && !a.short ? evChartItems(stk) : (stk ? evChartItems(stk) : null);
+  let evL = [];
+  if (evi) {
+    const v0 = Math.min(...vals), v1 = Math.max(...vals);
+    evL = evi.lines.filter(([v]) => v >= v0 * .75 && v <= v1 * 1.25);
+    evL.forEach(e => vals.push(e[0]));
+  }
   const lo = Math.min(...vals), hi = Math.max(...vals), y = v => 8 + (1 - (v - lo) / (hi - lo || 1)) * (H - 30);
   // 단계 배경 (구름이 켜지면 더 옅게)
   const bg = ['', '#4f46e5', '#059669', '#d97706', '#e11d48'], alpha = cloud ? '1a' : '33';
@@ -662,6 +689,19 @@ function drawMain(canvas, a, lines) {
     c.fillStyle = color; c.font = 'bold 10px sans-serif'; c.textAlign = 'right';
     c.fillText((k ? '손절 ' : '박스 ') + num(v), W - right - 4, y(v) - 3); c.textAlign = 'left';
   });
+  evL.forEach(([v, color, label]) => {
+    c.setLineDash([2, 4]); path(() => v, start, end, color, 1.6); c.setLineDash([]);
+    c.fillStyle = color; c.font = 'bold 10px sans-serif'; c.textAlign = 'left';
+    c.fillText(label + ' ' + num(v), 5, y(v) - 3 < 20 ? y(v) + 11 : y(v) - 3);
+  });
+  if (evi) evi.marks.forEach(m => {
+    const idx = n - 1 + Math.round((Date.parse(m.date + 'T00:00:00Z') - Date.parse(weeks[n - 1].k + 'T00:00:00Z')) / 86400000) / 7;
+    if (idx < start || idx > end) return;
+    const px = x(idx);
+    c.strokeStyle = m.done ? '#f9a8d4aa' : '#f472b6'; c.lineWidth = 1.5; c.setLineDash([5, 3]);
+    c.beginPath(); c.moveTo(px, 14); c.lineTo(px, H - 18); c.stroke(); c.setLineDash([]);
+    c.fillStyle = '#f472b6'; c.font = 'bold 12px sans-serif'; c.textAlign = 'center'; c.fillText(m.num, px, 12); c.textAlign = 'left';
+  });
   path(i => h.ma[i], start, last, '#e879f9', 2);
   c.lineJoin = 'round';
   path(i => weeks[i].close, start, last, '#0f172a', 6.5);
@@ -704,6 +744,278 @@ document.addEventListener('pointermove', e => {
 });
 ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, e => { if (drag && e.pointerId === drag.id) drag = null; }));
 
+function evTyping() { return tab === 0 && page[0] === 5 && ['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName); }
+/* ---------- 이벤트 · 주주환원 (종목별 핵심 이벤트 마스터 통합) ---------- */
+S.ev ||= {};
+S.evLines = S.evLines !== false;           // 차트에 평단·점검선·일정 표시
+const ISODATE = /^\d{4}-\d\d-\d\d$/;
+const EV_NUM = ['①', '②', '③', '④', '⑤'];
+const EV_ACTIONS = [['watch', '지켜봄 (관망)'], ['check', '비중 점검'], ['buy', '분할 매수 검토'], ['risk', '리스크 관리 (축소)']];
+const EV_RESULTS = [['pending', '미발표 (대기)'], ['surprise', '▲ 상회 (서프라이즈)'], ['inline', '● 부합 (중립)'], ['shock', '▼ 하회 (쇼크)']];
+const EV_BORDER = {surprise:'#fb7185aa', shock:'#60a5faaa', inline:'#34d399aa'};
+const mkEv = (n, phase, date, badge, title, tag, question, positive, negative, action) =>
+  ({id:'ev' + n, num:EV_NUM[n - 1], phase, date, dateBadge:badge, title, tag, question, positive, negative, done:false, result:'pending', action, memo:''});
+
+function evTemplate(code) {
+  if (code === '005930') return {
+    peak:362500,
+    kpis:[{label:'기준 전고점', value:'362,500원', sub:'고점 대비 기준'}, {label:'3분기 영업이익', value:'107.4조 원', sub:'역대급 체력'},
+      {label:'美 모서스 M&A', value:'19조 원', sub:'냉각장비 인수'}, {label:'잔여 주주환원 목표', value:'60~80조 원', sub:'30조 기집행'}],
+    events:[
+      mkEv(1, 1, '2027-01-05', '1월 5일 정오', 'The First Look (CES 사전 행사)', '완제품 모멘텀', '완제품(TV·가전·모바일) 부문 적자(3Q 8천억 손실) 탈출 신호가 있는가?', 'AI TV·신가전이 시장의 강한 관심을 끌며 비반도체 수익원 가능성 입증', '단순 전시 효과에 그치며 실제 매출·수익성 연결성 불투명', 'watch'),
+      mkEv(2, 1, '', '1월 첫째 주 평일', '4분기 잠정실적 발표', '실적 서프라이즈', '매출·영업이익이 증권가 예상치(컨센서스)를 상회했는가?', '메모리 가격 강세 지속으로 예상치 상회 (어닝 서프라이즈)', '예상치 하회로 인한 반도체 피크아웃(고점 통과) 우려 확산', 'watch'),
+      mkEv(3, 2, '2027-01-28', '1월 28일 새벽 4시', '미국 연준(FOMC) 금리 결정', '거시경제 · 금리', '금리 동결 여부 및 발표문(성명서)의 핵심 문장 변화는 무엇인가?', '금리 동결 및 완화적 문구로 글로벌 성장주 투자심리 개선', '매파적 스탠스 및 고금리 장기화 시사로 밸류에이션 할인율 부담', 'watch'),
+      mkEv(4, 2, '', '1월 말', '4분기 확정실적 및 이사회', '주주환원 · 사업구조', '19조 인수 병행 속 잔여 환원 60~80조 원 충족 및 특정 사업부 이익 쏠림 완화 여부?', '60~80조 원 범위 내 환원 확정 (M&A와 주주환원 동시 여력 입증)', '환원 규모 범위 하회 및 보수적 현금 유보 결정 발표', 'check'),
+      mkEv(5, 2, '', '1월 말 (변동 가능)', '신규 3년 주주환원 정책 (2027~2029)', '중장기 배당정책', '기존 정규 배당(연 9.8조 원) 상향 여부 및 잉여현금흐름(FCF) 환원 비율(%)은?', '연간 고정 정규배당 상향 및 FCF 환원 비율 확대로 하방 경직성 강화', '정책 발표 지연 또는 기존 9.8조 원 수준 동결', 'check')],
+    decoder:{targetMin:60, targetMax:80, unit:'조 원', totalReturn:68, divRatio:50, buybackSpeed:'split', regDiv:'up_small', payoutDate:'4월 중순 지급 / 3개월 매입'}
+  };
+  return {
+    peak:0,
+    kpis:[{label:'기준 전고점', value:'미설정', sub:'고점 대비 기준'}, {label:'직전 분기 영업이익', value:'입력 필요', sub:'실적 체력'},
+      {label:'핵심 투자 / 수주잔고', value:'입력 필요', sub:'성장 모멘텀'}, {label:'연간 주주환원 목표', value:'입력 필요', sub:'배당·자사주'}],
+    events:[
+      mkEv(1, 1, '', '일정 D-Day 입력', '주요 신제품 · 수주 · 학회 모멘텀', '모멘텀', '신규 성장 동력(수주/출시/임상)이 실제 매출과 이익으로 연결되는 신호가 있는가?', '시장 기대치를 뛰어넘는 수주/반응으로 신사업 수익성 입증', '단순 이벤트성 관심에 그치며 실적 기여 시점 불투명', 'watch'),
+      mkEv(2, 1, '', '분기 실적 발표일', '분기 잠정실적 (컨센서스 비교)', '실적 서프라이즈', '매출과 영업이익이 증권가 예상치(컨센서스)를 상회했는가?', '주력 제품 판가·출하량 호조로 어닝 서프라이즈 달성', '예상치 하회(어닝 쇼크)로 업황 피크아웃 우려 확산', 'watch'),
+      mkEv(3, 2, '', '주요 매크로/정책일', '금리 · 환율 · 업종 정책 결정', '거시경제 · 정책', '금리·환율 및 정부/글로벌 산업 정책 발표문이 동종 업종에 우호적인가?', '우호적 금리·환율 환경 및 산업 지원책으로 밸류에이션 리레이팅', '할인율 상승 및 규제 부담으로 외국인 수급 이탈 우려', 'watch'),
+      mkEv(4, 2, '', '확정실적 · 이사회', '확정실적 및 연간 주주환원 결의', '주주환원 · 자본배치', '설비투자(CAPEX)·M&A를 병행하면서도 시장이 기대한 배당·자사주 규모를 충족했는가?', '목표 범위 내 주주환원 확정 (성장과 환원 동시 여력 입증)', '환원 규모 기대치 하회 및 보수적 현금 유보 결정', 'check'),
+      mkEv(5, 2, '', '주총 / 밸류업 공시', '중장기 주주환원 · 기업가치 제고 계획', '중장기 배당정책', '기존 정규 배당 상향 여부 및 잉여현금흐름(FCF)/순이익 대비 환원율(%)은?', '고정 정규배당 상향 및 자사주 소각 정례화로 주가 하방 경직성 확보', '밸류업 공시 지연 또는 기존 배당 수준 동결', 'check')],
+    decoder:{targetMin:1, targetMax:3, unit:'조 원', totalReturn:1.5, divRatio:50, buybackSpeed:'split', regDiv:'up_small', payoutDate:'배당기준일 / 매입기간 입력'}
+  };
+}
+// 저장된 값이 빠지거나 깨져 있어도 기본값으로 채워서 돌려줌
+function getEv(code) {
+  const cur = S.ev[code];
+  if (cur && cur.v === 1 && Array.isArray(cur.kpis) && cur.kpis.length === 4 && Array.isArray(cur.events) && cur.events.length === 5 && cur.decoder) return cur;
+  const base = evTemplate(code), c = cur && typeof cur === 'object' ? cur : {};
+  const obj = v => v && typeof v === 'object' ? v : {};
+  return S.ev[code] = {
+    v:1,
+    peak:Number.isFinite(Number(c.peak)) && c.peak !== '' && c.peak != null ? Number(c.peak) : base.peak,
+    kpis:base.kpis.map((k, i) => ({...k, ...obj(c.kpis?.[i])})),
+    events:base.events.map(e => ({...e, ...obj(Array.isArray(c.events) ? c.events.find(x => x && x.id === e.id) : null)})),
+    decoder:{...base.decoder, ...obj(c.decoder)}
+  };
+}
+const dday = date => {
+  if (!ISODATE.test(date || '')) return null;
+  return Math.round((Date.parse(date + 'T00:00:00Z') - Date.parse(kstDay(Date.now() / 1000) + 'T00:00:00Z')) / 86400000);
+};
+const ddayText = n => n === 0 ? 'D-Day' : n > 0 ? 'D-' + n : 'D+' + -n;
+function autoPeak(s) {
+  const d = S.cache[sym(s)];
+  if (!d) return 0;
+  return Math.max(0, ...history(sym(s), d).weeks.map(w => w.high ?? w.close));
+}
+// 수급: 외국인·기관 누적 순매수 수량으로 자동 판정
+function flowKind(code, n) {
+  const rows = (S.flow?.[code] || []).slice(-n);
+  if (rows.length < n || rows.some(r => r.f == null || r.o == null)) return null;
+  const f = rows.reduce((t, r) => t + r.f, 0), o = rows.reduce((t, r) => t + r.o, 0);
+  return {f, o, kind:f > 0 && o > 0 ? 'both_buy' : f > 0 ? 'frg_buy' : o > 0 ? 'inst_buy' : 'both_sell'};
+}
+const FLOW_LABEL = {both_buy:['동반 순매수', 'st2'], frg_buy:['외국인 주도 매수', 'st2'], inst_buy:['기관 주도 매수', 'st3'], both_sell:['동반 순매도', 'st4']};
+const sgn = v => (v > 0 ? '+' : '') + num(v);
+
+function evFlowCard(s) {
+  const periods = [1, 5, 10].map(n => [n, flowKind(s.code, n)]);
+  if (periods.some(p => !p[1])) return `<div class="card"><b>📡 외국인 · 기관 수급</b><div class="s">${!S.flowProxy ? '⚙ 설정에 수급·선물 Worker 주소를 넣으면 자동으로 판정합니다.' : '수급 자료가 아직 부족합니다. ↻ 갱신 후 다시 확인하세요.'}</div></div>`;
+  const kinds = periods.map(p => p[1].kind), strong = kinds.filter(k => k === 'both_buy' || k === 'frg_buy').length, buy = kinds.filter(k => k !== 'both_sell').length;
+  const [txt, cls] = strong === 3 ? ['강한 추세 수급: 1·5·10일 연속 매수 유입', 'st2'] : buy >= 2 ? ['수급 양호/전환: 연속성 추가 확인', 'st3'] : ['수급 이탈 주의: 단기 반등 경계', 'st4'];
+  return `<div class="card"><div class="row"><b>📡 외국인 · 기관 수급</b><span class="badge ${cls}">자동</span></div>
+    <div class="grid3" style="margin:6px 0">${periods.map(([n, p]) => `<div><div class="s">${n}일 누적</div><span class="badge ${FLOW_LABEL[p.kind][1]}">${FLOW_LABEL[p.kind][0]}</span>
+      <div class="s">외 <span class="${p.f >= 0 ? 'up' : 'down'}">${sgn(p.f)}</span><br>기 <span class="${p.o >= 0 ? 'up' : 'down'}">${sgn(p.o)}</span></div></div>`).join('')}</div>
+    <div><b>${txt}</b></div><div class="s">기준일 ${(S.flow[s.code].slice(-1)[0] || {}).date || '-'} · 순매수 수량(주) 기준</div></div>`;
+}
+function evPositionCard(s, a) {
+  const price = a?.d.price || 0;
+  if (!(s.avg > 0 && s.qty > 0)) return `<div class="card"><b>내 포지션 · 점검선</b><div class="s">평단가와 수량이 없어 점검선을 계산하지 않습니다. 종목 수정에서 '보유'로 등록하세요.</div>${s ? `<button data-edit="${S.list.indexOf(s)}" style="margin-top:6px">종목 수정</button>` : ''}</div>`;
+  const pnl = (price - s.avg) * s.qty, rate = (price / s.avg - 1) * 100, l1 = s.avg * .9, l2 = s.avg * .8;
+  const d1 = (price / l1 - 1) * 100, d2 = (price / l2 - 1) * 100;
+  const [txt, cls] = price >= l1 ? ['안전 구간 (1차 점검선 상회)', 'st2'] : price >= l2 ? ['주의: 1차 점검선(-10%) 도달', 'st3'] : ['경고: 2차 점검선(-20%) 이탈', 'st4'];
+  const pos = Math.max(0, Math.min(100, (Math.max(-20, Math.min(15, rate)) + 20) / 35 * 100));
+  const seg = (l, w, c) => `<i style="position:absolute;top:0;bottom:0;left:${l}%;width:${w}%;background:${c}"></i>`;
+  return `<div class="card"><div class="row"><b>내 포지션 · 점검선</b><span class="badge ${cls}">${txt}</span></div>
+    <div style="margin-top:4px"><span class="big ${pnl >= 0 ? 'up' : 'down'}">${sgn(pnl)}원</span> <b class="${pnl >= 0 ? 'up' : 'down'}">${rate >= 0 ? '+' : ''}${rate.toFixed(2)}%</b></div>
+    <div class="s">${num(s.qty)}주 · 평단 ${num(s.avg)} · 현재 ${num(price)}원</div>
+    <div class="grid2" style="margin-top:6px">
+      <div class="card" style="margin:0"><div class="s" style="color:#fbbf24">1차 점검선 (-10%)</div><b>${num(l1)}원</b><div class="s">${d1 >= 0 ? '여유 +' : '하회 '}${d1.toFixed(1)}%</div></div>
+      <div class="card" style="margin:0"><div class="s" style="color:#60a5fa">2차 점검선 (-20%)</div><b>${num(l2)}원</b><div class="s">${d2 >= 0 ? '여유 +' : '이탈 '}${d2.toFixed(1)}%</div></div></div>
+    <div style="position:relative;height:12px;margin-top:8px;border-radius:9px;background:#0f172a;border:1px solid #334155;overflow:hidden">${seg(0, 28.57, '#60a5fa40')}${seg(28.57, 28.57, '#d9770633')}${seg(57.14, 42.86, '#fb718533')}${seg(57.14, .6, '#ffffffcc')}</div>
+    <div style="position:relative;height:0"><b style="position:absolute;top:-19px;left:${pos}%;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:${rate >= 0 ? '#fb7185' : rate >= -10 ? '#fbbf24' : '#60a5fa'};border:2px solid #fff"></b></div>
+    <div class="row s" style="margin-top:4px"><span>2차(-20%)</span><span>1차(-10%)</span><span>평단</span><span>+15%</span></div></div>`;
+}
+function evKpiCard(s, d) {
+  const peak = d.peak > 0 ? d.peak : autoPeak(s), price = S.cache[sym(s)]?.price || 0, auto = autoPeak(s);
+  const gap = peak > 0 && price > 0 ? (price / peak - 1) * 100 : null;
+  return `<div class="card"><div class="row"><b>📌 핵심 기준 지표</b><span class="s">누르면 수정</span></div>
+    <div class="grid2" style="margin-top:6px">${d.kpis.map((k, i) => `<button data-kpi="${i}" style="text-align:left"><div class="s">${esc(k.label)} ✏️</div><b>${esc(k.value)}</b> <span class="s">${esc(k.sub)}</span></button>`).join('')}</div>
+    <div style="margin-top:6px">${gap == null ? '<span class="s">전고점 없음 · 기준 지표 1번을 눌러 입력하세요</span>' : `전고점 대비 <b class="${gap >= 0 ? 'up' : 'down'}">${gap >= 0 ? '+' : ''}${gap.toFixed(1)}%</b> <span class="s">(기준 ${num(peak)}원${d.peak > 0 ? '' : ' · 자동: 불러온 주봉 최고가'}${d.peak > 0 && auto ? ` · 주봉 최고가 ${num(auto)}원` : ''})</span>`}</div></div>`;
+}
+function evCard(ev) {
+  const n = dday(ev.date), res = EV_BORDER[ev.result];
+  return `<div class="card" style="${res ? 'border-color:' + res : ''}">
+    <div class="row"><span><b>${ev.num}</b> ${n == null ? '' : `<span class="badge ${n < 0 ? 'st0' : n <= 7 ? 'st3' : 'st1'}">${ddayText(n)}</span>`} <span class="s">${esc(ev.dateBadge)} · ${esc(ev.tag)}</span></span>
+      <span><button data-evedit="${ev.id}">✏️</button> <button data-evtog="${ev.id}" class="${ev.done ? 'on' : ''}">${ev.done ? '✓ 완료' : '○ 예정'}</button></span></div>
+    <div class="nm" style="font-size:14px;margin-top:4px">${esc(ev.title)}</div>
+    <div class="s" style="color:#e2e8f0;margin:3px 0">핵심 질문: ${esc(ev.question)}</div>
+    <div class="s"><span class="up">▲</span> ${esc(ev.positive)}</div><div class="s"><span class="down">▼</span> ${esc(ev.negative)}</div>
+    <div class="grid2"><div><label>날짜 (차트에 표시)</label><input type="date" data-evdate="${ev.id}" value="${ISODATE.test(ev.date) ? ev.date : ''}"></div>
+      <div><label>실제 결과</label><select data-evres="${ev.id}">${EV_RESULTS.map(([v, t]) => `<option value="${v}" ${ev.result === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div><label>나의 대응</label><select data-evact="${ev.id}">${EV_ACTIONS.map(([v, t]) => `<option value="${v}" ${ev.action === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div><label>메모</label><input data-evmemo="${ev.id}" value="${esc(ev.memo || '')}" placeholder="공시 문장·대응 메모"></div></div></div>`;
+}
+let decOpen = false;
+function evDecoder(d) {
+  const x = d.decoder, inp = (k, v, extra = '') => `<input type="number" step="any" data-dec="${k}" value="${v}" ${extra}>`;
+  return `<details class="card" id="decDet" ${decOpen ? 'open' : ''}><summary><b>💰 주주환원 공시 해독기</b> <span class="s">총액 → 방식 → 시점 순으로 점검</span></summary>
+    <div class="grid3" style="text-align:left;margin-top:6px"><div><label>목표 하단</label>${inp('targetMin', x.targetMin)}</div><div><label>목표 상단</label>${inp('targetMax', x.targetMax)}</div>
+      <div><label>단위</label><input data-dec="unit" value="${esc(x.unit)}"></div></div>
+    <div class="grid2"><div><label>확정/발표 총액</label>${inp('totalReturn', x.totalReturn)}</div>
+      <div><label>배당 비율 (<span id="decRatio">${x.divRatio}</span>%)</label><input type="range" min="0" max="100" step="5" data-dec="divRatio" value="${x.divRatio}" style="padding:0"></div>
+      <div><label>자사주 매입 속도</label><select data-dec="buybackSpeed">${[['fast', '일시·단기 집중 소각'], ['split', '장기 분할 매입'], ['unclear', '소각 미확정']].map(([v, t]) => `<option value="${v}" ${x.buybackSpeed === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div><label>정규배당 정책</label><select data-dec="regDiv">${[['up_big', '대폭 상향'], ['up_small', '소폭 상향'], ['freeze', '유지'], ['cut', '축소/무배당']].map(([v, t]) => `<option value="${v}" ${x.regDiv === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
+    <label>지급·매입 시점 메모</label><input data-dec="payoutDate" value="${esc(x.payoutDate)}">
+    <div id="decOut" style="margin-top:8px"></div></details>`;
+}
+function decCalc(x) {
+  const buy = 100 - x.divRatio;
+  const base = x.totalReturn > x.targetMax ? 40 : x.totalReturn >= x.targetMin ? 32 : x.totalReturn >= x.targetMin * .75 ? 20 : 10;
+  const A = Math.min(100, Math.round(base + x.divRatio / 100 * 35 + ({up_big:25, up_small:16, freeze:8, cut:0}[x.regDiv] ?? 8)));
+  const B = Math.min(100, Math.round(base + buy / 100 * 35 + ({fast:25, split:15, unclear:4}[x.buybackSpeed] ?? 15)));
+  const amt = v => +(x.totalReturn * v / 100).toFixed(2);
+  return {buy, A, B, divAmt:amt(x.divRatio), buyAmt:amt(buy), verdict:x.totalReturn >= x.targetMin && x.totalReturn <= x.targetMax ? 'in' : x.totalReturn > x.targetMax ? 'over' : 'under'};
+}
+function decShow() {
+  const out = $('#decOut'), s = S.list.find(v => sym(v) === selected);
+  if (!out || !s) return;
+  const x = getEv(s.code).decoder, r = decCalc(x), u = esc(x.unit);
+  const V = {in:['목표 범위 충족', 'st2', '✓ 설비투자·M&A와 주주환원 동시 감당 여력 입증'], over:['기대치 상회 서프라이즈', 'st2', '★ 시장 예상 상단을 돌파하는 초과 주주환원'], under:['목표 범위 미달', 'st4', '⚠ 미래 투자 우선으로 보수적 현금 유보 선택']}[r.verdict];
+  const lvl = sc => sc >= 75 ? ['매우 우호적', 'st2'] : sc >= 55 ? ['무난함', 'st3'] : null;
+  const regT = {up_big:'정규배당 대폭 상향', up_small:'정규배당 소폭 상향', freeze:'기존 정규배당 유지', cut:'정규배당 축소/무배당'}[x.regDiv];
+  const spdT = {fast:'일시/단기 집중 매입·소각', split:'장기 분할 매입', unclear:'소각 미확정/단순 보유'}[x.buybackSpeed];
+  const bar = (v, c) => `<div style="height:8px;border-radius:6px;background:#1e293b;overflow:hidden"><div style="width:${v}%;height:100%;background:${c}"></div></div>`;
+  const la = lvl(r.A) || ['다소 아쉽다', 'st4'], lb = lvl(r.B) || ['주가 모멘텀 약함', 'st4'];
+  out.innerHTML = `<div class="row"><span class="badge ${V[1]}">${V[0]} (${x.totalReturn}${u})</span><span class="s">목표 ${x.targetMin}~${x.targetMax}${u}</span></div>
+    <div class="s" style="margin:3px 0">${V[2]}${x.targetMin > x.targetMax ? ' · ⚠ 목표 하단이 상단보다 큽니다' : ''}</div>
+    <div class="s">배당 ${r.divAmt}${u} (${x.divRatio}%) · 자사주 ${r.buyAmt}${u} (${r.buy}%)</div>
+    <div class="card" style="margin:6px 0 0"><div class="row"><b>A 현금흐름·배당 중시형</b><span><b>${r.A}점</b> <span class="badge ${la[1]}">${la[0]}</span></span></div>${bar(r.A, '#059669')}
+      <div class="s">'${regT}' 조건. ${r.A >= 75 ? '현금흐름이 탄탄해 배당 투자자에게 유리한 구조입니다.' : '자사주 비중이 높거나 배당 증액이 제한적이어서 현금 수령 체감은 낮을 수 있습니다.'}</div></div>
+    <div class="card" style="margin:6px 0 0"><div class="row"><b>B 자산증식·주가 중시형</b><span><b>${r.B}점</b> <span class="badge ${lb[1]}">${lb[0]}</span></span></div>${bar(r.B, '#d97706')}
+      <div class="s">'${spdT}' 조건. ${r.B >= 75 ? '유통 주식 수 감소와 수급 방어 효과가 커서 중장기 재평가에 강한 동력입니다.' : '소각 비율이나 매입 속도가 완만해 단기 주가 견인 효과는 제한적일 수 있습니다.'}</div></div>
+    <div class="s" style="margin-top:4px">점수는 단순 가중치 규칙의 참고용입니다.</div>`;
+  const rl = $('#decRatio'); if (rl) rl.textContent = x.divRatio;
+}
+function viewEvent(cur, a) {
+  if (!cur.s) return '<div class="card">위에서 <b>종목</b>을 선택하세요. 지수는 일정·점검선을 쓰지 않습니다.</div>';
+  const s = cur.s, d = getEv(s.code), price = a?.d.price;
+  return `<div class="card"><div class="row"><b class="nm">${esc(s.name)}</b><span>${price ? `<b>${num(price)}원</b> ${chg(price, a.d.prev)}` : '<span class="s">시세 없음</span>'}</span></div>
+      <div class="s">${s.code} · ${s.qty > 0 ? '보유' : '관심'} · 차트에는 평단·점검선·일정이 표시됩니다</div></div>`
+    + evKpiCard(s, d) + evPositionCard(s, a) + evFlowCard(s)
+    + `<div class="row" style="margin:4px 0"><b>🗓 핵심 일정 5개</b><span class="s">완료 ${d.events.filter(e => e.done).length} / 5</span></div>`
+    + d.events.map(evCard).join('') + evDecoder(d)
+    + `<div class="card"><b>이전 '이벤트 마스터' 백업 가져오기</b><div class="s">예전 단독 앱의 JSON 백업을 불러옵니다. 종목코드 6자리인 종목만 가져오며, 목록에 없으면 관심 종목으로 추가합니다. 기존 보유 수량·평단은 건드리지 않습니다.</div>
+      <label for="evFile" style="margin-top:6px"><span style="display:inline-block;padding:7px 12px;border-radius:10px;background:#1e293b;border:1px solid #334155;color:#f8fafc">⬆ 백업 파일 선택</span></label><input id="evFile" type="file" accept=".json,application/json" hidden></div>`;
+}
+// 차트에 그릴 평단·점검선·전고점·일정
+function evChartItems(s) {
+  if (!S.evLines) return null;
+  const d = getEv(s.code), lines = [], marks = [];
+  if (s.avg > 0) lines.push([s.avg, '#e5e7eb', '평단'], [s.avg * .9, '#fbbf24', '1차 -10%'], [s.avg * .8, '#60a5fa', '2차 -20%']);
+  if (d.peak > 0) lines.push([d.peak, '#c084fc', '전고점']);
+  d.events.forEach(e => { if (ISODATE.test(e.date || '')) marks.push({date:e.date, num:e.num, done:e.done}); });
+  return {lines, marks};
+}
+let evEditing = null, kpiEditing = null;
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-kpi],[data-evedit],[data-evtog],[data-evl]');
+  if (!t) return;
+  const s = S.list.find(v => sym(v) === selected), k = t.dataset;
+  if ('evl' in k) { S.evLines = !S.evLines; save(); render(); return; }
+  if (!s) return;
+  const d = getEv(s.code);
+  if (k.kpi != null) {
+    kpiEditing = {code:s.code, idx:+k.kpi};
+    const f = $('#kpiForm').elements, kp = d.kpis[kpiEditing.idx];
+    f.label.value = kp.label; f.value.value = kp.value; f.sub.value = kp.sub; f.peak.value = d.peak || '';
+    $('#kpiPeakWrap').hidden = kpiEditing.idx !== 0;
+    $('#kpiDlg').showModal();
+  } else if (k.evedit) {
+    const ev = d.events.find(v => v.id === k.evedit); if (!ev) return;
+    evEditing = {code:s.code, id:ev.id};
+    const f = $('#evForm').elements;
+    ['dateBadge', 'tag', 'title', 'question', 'positive', 'negative'].forEach(n => f[n].value = ev[n] || '');
+    f.date.value = ISODATE.test(ev.date || '') ? ev.date : '';
+    $('#evDlg').showModal();
+  } else if (k.evtog) {
+    const ev = d.events.find(v => v.id === k.evtog);
+    if (ev) { ev.done = !ev.done; save(); render(); }
+  }
+});
+document.addEventListener('change', e => {
+  const k = e.target.dataset, s = S.list.find(v => sym(v) === selected);
+  if (e.target.id === 'evFile') return importEvents(e.target);
+  if (!s) return;
+  const d = getEv(s.code), ev = id => d.events.find(v => v.id === id);
+  if (k.evres && ev(k.evres)) { const v = ev(k.evres); v.result = e.target.value; if (v.result !== 'pending') v.done = true; save(); e.target.blur(); render(); }
+  else if (k.evact && ev(k.evact)) { ev(k.evact).action = e.target.value; save(); }
+  else if (k.evdate && ev(k.evdate)) { ev(k.evdate).date = ISODATE.test(e.target.value) ? e.target.value : ''; save(); e.target.blur(); render(); }
+  else if (k.dec) { setDec(d, k.dec, e.target); }
+});
+document.addEventListener('input', e => {
+  const k = e.target.dataset, s = S.list.find(v => sym(v) === selected);
+  if (!s || (!k.evmemo && !k.dec)) return;
+  const d = getEv(s.code);
+  if (k.evmemo) { const v = d.events.find(x => x.id === k.evmemo); if (v) { v.memo = e.target.value; save(); } }
+  else if (k.dec && e.target.tagName !== 'SELECT') setDec(d, k.dec, e.target);
+});
+function setDec(d, key, el) {
+  const text = ['unit', 'payoutDate', 'buybackSpeed', 'regDiv'].includes(key);
+  const v = text ? el.value : Number(el.value);
+  d.decoder[key] = text ? v : (Number.isFinite(v) ? Math.max(0, v) : 0);
+  save(); decShow();
+}
+document.addEventListener('toggle', e => { if (e.target.id === 'decDet') decOpen = e.target.open; }, true);
+$('#kpiForm').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!kpiEditing) return;
+  const d = getEv(kpiEditing.code), f = e.target.elements;
+  d.kpis[kpiEditing.idx] = {label:f.label.value.trim() || '기준 지표', value:f.value.value.trim() || '-', sub:f.sub.value.trim()};
+  if (kpiEditing.idx === 0) { const p = Number(f.peak.value); d.peak = Number.isFinite(p) && p > 0 ? p : 0; }
+  save(); $('#kpiDlg').close(); render();
+});
+$('#evForm').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!evEditing) return;
+  const d = getEv(evEditing.code), ev = d.events.find(v => v.id === evEditing.id), f = e.target.elements;
+  if (!ev) return;
+  ev.date = ISODATE.test(f.date.value) ? f.date.value : '';
+  ev.dateBadge = f.dateBadge.value.trim() || '일정 미정'; ev.tag = f.tag.value.trim() || '체크포인트'; ev.title = f.title.value.trim() || '핵심 일정';
+  ev.question = f.question.value.trim(); ev.positive = f.positive.value.trim(); ev.negative = f.negative.value.trim();
+  save(); $('#evDlg').close(); render();
+});
+// 예전 단독 '이벤트 마스터' 백업 가져오기
+async function importEvents(input) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  let b;
+  try { b = JSON.parse(await file.text()); } catch (err) { return alert('백업 파일을 읽을 수 없습니다.'); }
+  if (!Array.isArray(b?.stocks) || !b.stocks.length) return alert('이벤트 마스터의 백업 파일이 아닙니다.');
+  const ok = b.stocks.filter(x => x && /^[0-9][0-9A-Za-z]{5}$/.test(String(x.ticker || '').trim())), skipped = b.stocks.length - ok.length;
+  if (!ok.length) return alert('종목코드 6자리인 종목이 없어 가져올 수 없습니다.');
+  if (!confirm(`종목 ${ok.length}개의 일정·기준 지표·해독기를 가져올까요?\n같은 종목에 이미 입력한 일정 내용은 백업 내용으로 바뀝니다.${skipped ? `\n(코드 6자리가 아닌 ${skipped}개는 건너뜁니다)` : ''}`)) return;
+  let added = 0;
+  ok.forEach(x => {
+    const code = String(x.ticker).trim().toUpperCase();
+    if (!S.list.some(v => v.code === code)) { S.list.push({name:String(x.name || code), code, market:'KS', qty:0, avg:0, stop:0, boxLow:0, boxHigh:0}); added++; }
+    const peak = Number(x.peakPriceNum);
+    S.ev[code] = {v:0, peak:Number.isFinite(peak) ? peak : 0, kpis:Array.isArray(x.kpis) ? x.kpis : [], events:Array.isArray(x.events) ? x.events : [], decoder:x.decoder};
+    getEv(code);
+  });
+  save(); render(); refresh();
+  alert(`${ok.length}개 종목을 가져왔습니다${added ? ` (새 관심 종목 ${added}개 추가)` : ''}.${skipped ? ` 건너뜀 ${skipped}개.` : ''}`);
+}
+
 /* ---------- 화면 ---------- */
 function viewMain() {
   const items = [...INDICES.map(i => ({id:i.id, name:i.name, index:true})), ...S.list.filter(inGroup).map(s => ({id:sym(s), name:s.name, s}))];
@@ -716,8 +1028,9 @@ function viewMain() {
       <div class="big">${x ? num(x.d.price, 2) : '-'}</div><div style="font-size:12px">${x ? chg(x.d.price, x.d.prev, 2, '') : ''}</div>${badge(x)}<canvas data-h="${Math.round(Math.min(120, Math.max(innerHeight < 700 ? 40 : 64, innerHeight < 700 ? 40 : innerHeight * .125)))}" data-mini="${i.id}"></canvas></div>`;
   }).join('') + '</div>' + volCard() + fgCard() + '</div>';
   html += '<div data-p="3">' + futCard() + '</div>';
-  html += '<div data-p="1 2 3">' + groupChips() + '<div class="chips">' + items.map(i => `<button data-pick="${i.id}" class="${i.id === cur.id ? 'on' : ''}">${esc(i.name)}</button>`).join('') + '</div></div>';
+  html += '<div data-p="1 2 3 5">' + groupChips() + '<div class="chips">' + items.map(i => `<button data-pick="${i.id}" class="${i.id === cur.id ? 'on' : ''}">${esc(i.name)}</button>`).join('') + '</div></div>';
   html += '<div data-p="4">' + checkCard() + '</div>';
+  html += '<div data-p="5">' + viewEvent(cur, a) + '</div>';
   if (!a) return html + `<div class="card" data-p="1 2">${esc(cur.name)} 시세가 아직 없습니다. ${errors[cur.id] ? esc(errors[cur.id]) : ''}</div>`;
   html += `<div class="card" data-p="1"><div class="row"><b class="nm">${esc(cur.name)}</b>${badge(a)}</div>
     <div class="row"><span><span class="big">${num(a.d.price, dec)}${unit}</span> ${chg(a.d.price, a.d.prev, dec, unit)}</span>
@@ -725,13 +1038,14 @@ function viewMain() {
     <div class="s">${a.d.source || ''}</div>
     <div class="s">기준일 ${a.d.date} · 조회 ${new Date(a.d.at).toLocaleString('ko-KR')}${errors[cur.id] ? ' · 갱신 실패' : ''}</div>
     <div class="chips" style="margin:6px 0 2px">${[1,3,5,10].map(y => `<button data-years="${y}" class="${y === years ? 'on' : ''}">${y}년</button>`).join('')}</div>
-    <div class="chips" style="margin:0 0 2px"><button data-cloud class="${S.cloud ? 'on' : ''}">☁ 구름 ${S.cloud ? 'ON' : 'OFF'}</button><button data-today>⏩ 오늘로</button></div>
+    <div class="chips" style="margin:0 0 2px"><button data-cloud class="${S.cloud ? 'on' : ''}">☁ 구름 ${S.cloud ? 'ON' : 'OFF'}</button><button data-today>⏩ 오늘로</button>${cur.s ? `<button data-evl class="${S.evLines ? 'on' : ''}">📌 선·일정</button>` : ''}</div>
     <div class="s" id="rng" style="margin-bottom:2px"></div>
     <canvas data-h="240" id="chart" data-symbol="${cur.id}"></canvas>
     <div class="s" id="cloudTxt"></div>
     <div class="s">배경색: <span style="color:#818cf8">■1단계</span> <span style="color:#34d399">■2단계</span> <span style="color:#fbbf24">■3단계</span> <span style="color:#fb7185">■4단계</span></div>
     ${!longData[cur.id] ? `<div class="s">⚠ ${!S.flowProxy ? '과거 10년 자료는 ⚙ 설정의 수급·선물 Worker가 필요합니다.' : longState[cur.id] === 'fail' ? '장기 자료 조회 실패 (Worker 코드를 새 버전으로 바꿨는지 확인)' : '장기 자료 불러오는 중…'}</div>` : ''}
-    <div class="s">주봉 · 세로선은 월/연 구분 · 빨강 주가 / 보라 30주선 / 청록 박스상단 / 빨강 손절 · 구름: 주황=상승, 하늘=하락 (26주 앞)</div></div>`;
+    <div class="s">주봉 · 세로선은 월/연 구분 · 빨강 주가 / 보라 30주선 / 청록 박스상단 / 빨강 손절 · 구름: 주황=상승, 하늘=하락 (26주 앞)</div>
+    ${cur.s ? '<div class="s">📌 점선: 평단·-10%·-20%·전고점 / 분홍 ①~⑤: 일정 (미래 일정은 구름 ON일 때 오른쪽 칸에 표시)</div>' : ''}</div>`;
   if (cur.s) html += '<div data-p="3">' + flowCard(cur.s.code) + '</div>';
   if (a.short) return html + '<div class="card" data-p="2">상장 후 34주 미만이라 단계를 판정하지 않습니다.</div>';
   const mk = analyze(cur.s && cur.s.market === 'KQ' ? '^KQ11' : '^KS11');
@@ -1205,7 +1519,7 @@ function viewScan() {
     + '<div class="s">시가총액은 확인하지 않습니다. 매수 추천이 아닌 참고용입니다.</div>';
 }
 
-const PAGES = {0:['시장','차트','판정','수급·선물','점검'], 2:['A 일부매수','B 손절폭','C 오르내림','손절 계산'], 3:['보유종목','청산선','폭 비교','마디익절','익절 판정'], 4:['시세·보유','신호','차트','수량']};
+const PAGES = {0:['시장','차트','판정','수급·선물','점검','이벤트'], 2:['A 일부매수','B 손절폭','C 오르내림','손절 계산'], 3:['보유종목','청산선','폭 비교','마디익절','익절 판정'], 4:['시세·보유','신호','차트','수량']};
 const page = {0:0, 2:0, 3:0, 4:0}, listPage = {1:0, 3:0, 5:0};
 function subBar() {
   const box = $('#sub'), names = PAGES[tab];
