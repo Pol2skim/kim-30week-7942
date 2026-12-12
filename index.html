@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="build" content="20261212-0920">
+<meta name="build" content="20261212-0940">
 <title>30주선 마스터</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -627,13 +627,13 @@ function drawMain(canvas, a, lines) {
     if (k.slice(0, part) === key(i - 1).slice(0, part)) continue;
     const px = x(i), month = Number(k.slice(5, 7));
     c.beginPath(); c.moveTo(px, 4); c.lineTo(px, H - 18); c.stroke();
-    if (px - lastLabel >= 18 && px > 7) {
-      c.fillStyle = month === 1 ? '#f8fafc' : '#94a3b8';
+    if (px - lastLabel >= 22 && px > 7) {
+      c.fillStyle = '#2dd4bf'; c.font = 'bold 11px sans-serif';
       c.fillText(month === 1 || part === 4 ? k.slice(2, 4) + '년' : String(month), px, H - 5);
       lastLabel = px;
     }
   }
-  c.textAlign = 'left';
+  c.textAlign = 'left'; c.font = '10px sans-serif';
   // 구름: 같은 방향 구간을 하나의 면으로
   if (cloud) {
     const ok = i => i >= 0 && ich.A[i] != null && ich.B[i] != null;
@@ -662,7 +662,9 @@ function drawMain(canvas, a, lines) {
     c.fillStyle = color; c.fillText(num(v), W - right, y(v) + 3);
   });
   path(i => h.ma[i], start, last, '#e879f9', 2);
-  path(i => weeks[i].close, start, last, '#ffffff', 2);
+  c.lineJoin = 'round';
+  path(i => weeks[i].close, start, last, '#0f172a', 6.5);
+  path(i => weeks[i].close, start, last, '#ff3b3b', 3);
   // 오늘 표시 (구름이 켜져 오른쪽이 미래일 때)
   if (cloud && n - 1 >= start && n - 1 <= end) {
     c.setLineDash([3, 3]); c.strokeStyle = '#fbbf24'; c.lineWidth = 1; c.beginPath(); c.moveTo(x(n - 1), 4); c.lineTo(x(n - 1), H - 18); c.stroke(); c.setLineDash([]);
@@ -728,7 +730,7 @@ function viewMain() {
     <div class="s" id="cloudTxt"></div>
     <div class="s">배경색: <span style="color:#818cf8">■1단계</span> <span style="color:#34d399">■2단계</span> <span style="color:#fbbf24">■3단계</span> <span style="color:#fb7185">■4단계</span></div>
     ${!longData[cur.id] ? `<div class="s">⚠ ${!S.flowProxy ? '과거 10년 자료는 ⚙ 설정의 수급·선물 Worker가 필요합니다.' : longState[cur.id] === 'fail' ? '장기 자료 조회 실패 (Worker 코드를 새 버전으로 바꿨는지 확인)' : '장기 자료 불러오는 중…'}</div>` : ''}
-    <div class="s">주봉 · 세로선은 월/연 구분 · 흰색 주가 / 보라 30주선 / 청록 박스상단 / 빨강 손절 · 구름: 주황=상승, 하늘=하락 (26주 앞)</div></div>`;
+    <div class="s">주봉 · 세로선은 월/연 구분 · 빨강 주가 / 보라 30주선 / 청록 박스상단 / 빨강 손절 · 구름: 주황=상승, 하늘=하락 (26주 앞)</div></div>`;
   if (cur.s) html += '<div data-p="3">' + flowCard(cur.s.code) + '</div>';
   if (a.short) return html + '<div class="card" data-p="2">상장 후 34주 미만이라 단계를 판정하지 않습니다.</div>';
   const mk = analyze(cur.s && cur.s.market === 'KQ' ? '^KQ11' : '^KS11');
